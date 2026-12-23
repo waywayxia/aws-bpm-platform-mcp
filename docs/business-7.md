@@ -40,4 +40,4 @@
 
 本机 7.1GA 单节点已通过 [1.0.3 → 1.0.4 升级](setup.md#5-本机-71ga-无交互升级)。原 44 项完整定义和发布绑定保持一致，新增六项后校验和有值，二次预览无差异。普通业务 `stdio` 可见 15 项业务工具及状态入口，实际执行了表单读取、保存、明细列表、新增、修改、移除及台账查询。过期行版本和复核员改额被拒绝，新单正常办结并有两条正式意见。新建普通和流程视图都使用新版入口。设计页初始化日志曾出现 `DataWindowUtil.hasDBImp` 的空 RDS 模型提示，实际视图保存与数据复验通过。未验证浏览器全交互、生产集群或成功发布后的完整降级。
 
-单元测试见 [BusinessRuntime7Test](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/BusinessRuntime7Test.java) 和[升级检查](../python/tests/test_upgrade_7.py)。
+单元测试见 [BusinessRuntime7Test](https://github.com/waywayxia/aws-bpm-platform-mcp/blob/v0.1.1/java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/BusinessRuntime7Test.java) 和[升级检查](https://github.com/waywayxia/aws-bpm-platform-mcp/blob/v0.1.1/python/tests/test_upgrade_7.py)。
