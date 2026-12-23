@@ -44,6 +44,44 @@ def require(ok, message):
         raise Stop(message)
 
 
+def prompt(label, default):
+    """A selected, replaceable default for non-secret prompts only."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or os.getenv('TERM') == 'dumb':
+        value = input(f'{label} [回车采用 {default}] > ')
+        return default if value == '' else value.strip()
+    import termios
+    import tty
+    fd = sys.stdin.fileno()
+    previous = termios.tcgetattr(fd)
+    value = default
+    selected = True
+    try:
+        tty.setcbreak(fd)
+        print(label + ' > ', end='', flush=True)
+        while True:
+            display = f'\033[7m{value}\033[0m' if selected else value
+            print(display, end='', flush=True)
+            key = sys.stdin.read(1)
+            if not key or key in ('\x03', '\x04', '\x1b'):
+                raise KeyboardInterrupt
+            if key in ('\n', '\r'):
+                return value.strip()
+            # Move back over the rendered value. Defaults and confirmation words are ASCII.
+            width = sum(2 if ord(c) > 127 else 1 for c in value)
+            if width:
+                print(f'\033[{width}D\033[K', end='')
+            if key in ('\x7f', '\b', '\x15'):
+                value = '' if selected or key == '\x15' else value[:-1]
+            elif key.isprintable():
+                value = key if selected else value + key
+            else:
+                continue
+            selected = False
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, previous)
+        print()
+
+
 def status(code):
     print(code, flush=True)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
@@ -203,7 +241,7 @@ class Installer:
             if not fresh and not resume:
                 status('应用已安装并运行，工具集未发布。可用“7平台继续初始化.command”单独处理')
                 return
-            if input('确认新环境没有需保留的配置，输入 SEED 首次发布 44 项，回车跳过 > ').strip() != 'SEED':
+            if prompt('确认没有需保留的配置，回车首次发布 44 项，0 跳过', 'SEED') != 'SEED':
                 return
             require(await self.cmd(TOOLS) is None, '发布状态已变化，取消初始化')
             status('正在首次发布工具集…')
@@ -225,14 +263,18 @@ class Installer:
         else:
             print('未发现应用目录' if fresh else '已存在同名应用，只读检查，不覆盖')
         print('1 单次登录    2 登录后可选保存到本实例钥匙串    3 使用本实例钥匙串    0 退出')
-        choice = input('确认目录和端口无误后选择 > ').strip()
+        registered = item.registered()
+        default = '3' if registered else ('2' if registered is False else '1')
+        choice = prompt('核对目录，回车采用选中值，直接输入可替换', default)
         if choice not in ('1', '2', '3'):
             return
         if choice == '3':
             self.guard()
             self.session = await item.sign_in()
         else:
-            user = input('本实例管理员账号 > ').strip()
+            user = prompt('本实例管理员账号，0 退出', 'admin')
+            if user in ('', '0'):
+                return
             with warnings.catch_warnings():
                 warnings.simplefilter('error', getpass.GetPassWarning)
                 password = getpass.getpass('控制台口令（不回显）> ')
@@ -243,14 +285,14 @@ class Installer:
         status('原生登录和安装列表读取通过')
         if choice == '2':
             print('保存后，同一 Python 解释器运行的其他程序也可能获得该项读取权限。')
-            if input('输入 SAVE 保存或更新此实例的登录，直接回车不保存 > ').strip() == 'SAVE':
+            if prompt('回车保存或更新此实例的钥匙串登录，0 不保存', 'SAVE') == 'SAVE':
                 self.guard()
                 item.save(user, password)
                 print('已保存到本实例专用钥匙串项')
         if choice != '3':
             del password
         if fresh:
-            if input('输入 INSTALL 上传并安装本机 MCP 1.0.3，回车退出 > ').strip() != 'INSTALL':
+            if prompt('回车上传并安装本机 MCP 1.0.3，0 退出', 'INSTALL') != 'INSTALL':
                 return
             await self.install(data)
         else:

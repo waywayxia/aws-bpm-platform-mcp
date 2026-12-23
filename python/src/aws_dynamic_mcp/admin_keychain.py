@@ -1,6 +1,7 @@
 """Only this application's explicitly enrolled macOS generic-password item per target."""
 import json
 import sys
+import subprocess
 from dataclasses import dataclass
 
 from .aws_gateway import AwsGatewayError
@@ -30,6 +31,19 @@ class AdminItem:
     @property
     def service(self):
         return f'com.awspaas.mcp7.console:{self.name}:{self.origin}'
+
+    def registered(self):
+        """Check only item metadata. Never request the password or print the result."""
+        if sys.platform != 'darwin':
+            return None
+        try:
+            result = subprocess.run(
+                ['/usr/bin/security', 'find-generic-password', '-s', self.service, '-a', _ACCOUNT],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return {0: True, 44: False}.get(result.returncode)
 
     def save(self, user, password):
         if not user.strip() or not password:

@@ -24,6 +24,21 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_prefill_and_override(self):
+        with patch('sys.stdin.isatty', return_value=False), patch('builtins.input', side_effect=['', '0', '2', 'other']):
+            self.assertEqual(f.prompt('install', 'INSTALL'), 'INSTALL')
+            self.assertEqual(f.prompt('seed', 'SEED'), '0')
+            self.assertEqual(f.prompt('login', '3'), '2')
+            self.assertEqual(f.prompt('account', 'admin'), 'other')
+
+    async def test_login_defaults(self):
+        for registered, default in [(True,'3'), (False,'2'), (None,'1')]:
+            with patch.object(f,'package',return_value=b'x'), patch.object(f.AdminItem,'registered',return_value=registered), \
+                 patch.object(f,'prompt',return_value='0') as ask, patch('builtins.print'):
+                await self.ins.run()
+                self.assertEqual(ask.call_args.args[1], default)
+        self.ins.client.post.assert_not_called()
+
     def test_instance_scope(self):
         item = f.item_for(self.instance)
         self.assertNotEqual(item.service, f.item_for((self.home, '123', 43)).service)
@@ -96,7 +111,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_mcp_during_login(self):
         self.ins.pending = AsyncMock(return_value=False)
         with patch.object(f, 'package', return_value=b'x'), patch.object(f,'sign_in', AsyncMock(return_value='fixture-session')), \
-             patch('getpass.getpass', return_value='fixture-pw'), patch('builtins.input', side_effect=['1','user','']), \
+             patch('getpass.getpass', return_value='fixture-pw'), patch('builtins.input', side_effect=['1','user','0']), \
              patch.object(f.AdminItem,'save') as save, patch('builtins.print') as output:
             await self.ins.run()
             save.assert_not_called()
@@ -139,7 +154,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_resume_no_confirmation(self):
         self.ins.environment = AsyncMock()
         self.ins.cmd = AsyncMock(return_value=None)
-        with patch('builtins.input', return_value=''):
+        with patch('builtins.input', return_value='0'):
             await self.ins.initialize(False, resume=True)
         self.ins.cmd.assert_awaited_once_with(f.TOOLS)
 
@@ -156,7 +171,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
                      inputSchema={'type':'object','required':s['required']}) for n,s in specs.items()]
         self.ins.environment = AsyncMock()
         self.ins.cmd = AsyncMock(side_effect=[None,None,{},dict(capabilities=rows)])
-        with patch('builtins.input', return_value='SEED'):
+        with patch('builtins.input', return_value=''):
             await self.ins.initialize(True)
         self.assertEqual([c.args[0] for c in self.ins.cmd.await_args_list],[f.TOOLS,f.TOOLS,f.SEED,f.TOOLS])
         rows.pop()
