@@ -23,7 +23,9 @@ def build(out):
             raise ValueError('Media checksum mismatch')
         if build=='4':
             validate_upgrade(file.read_bytes())
-            shutil.copyfile(file,out/FILE)
+            # GitHub Releases rejects standalone .app uploads. Preserve the native name inside ZIP.
+            with ZipFile(out/'aws-bpm-mcpserver-1.0.4.zip','w') as app:
+                app.writestr(ZipInfo(FILE), file.read_bytes(), compress_type=ZIP_DEFLATED)
         files.add(file)
     wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.1-py3-none-any.whl'
     shutil.copyfile(wheel,out/wheel.name)
