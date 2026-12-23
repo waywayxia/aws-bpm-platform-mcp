@@ -2,12 +2,16 @@
 
 炎黄盈动 AWS 6.3GA 与 7.1GA 的 MCP 运行组件。配套 [Skill 仓库](https://github.com/waywayxia/aws-bpm-platform-skill) 提供建模约定、版本选择与验收步骤。宿主通过 stdio 调用 Python，Python 从平台的 Java 应用读取已发布工具，再通过 CMD 请求执行。
 
-**首版为离线候选版。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。此仓库提供源码和组装程序。首次装机还需要授权的对应版本 SDK 和 MCP 模型基包。没有模型时可以先验证 Python、编译 Java、比对 Skill。
+**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。此仓库提供源码和组装程序。首次装机还需要授权的对应版本 SDK 和 MCP 模型基包。没有模型时可以先验证 Python、编译 Java、比对 Skill。
 
 | 平台 | Java 模块 | 字节码 | 工具定义 | 默认本机地址 |
 |---|---|---|---|---|
 | 6.3GA | [aws63](java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
 | 7.1GA | [aws7](java/aws7/src) | Java 17 | [44 项](contracts/aws7.json) | `http://127.0.0.1:8088` |
+
+## 7.1GA 本机首次安装
+
+在 macOS 上按[部署说明](docs/setup.md)准备 Python 环境和已核对的 1.0.3 安装包，再打开[首次安装向导](7平台首次安装.command)。安装后中断可使用[继续初始化](7平台继续初始化.command)。向导登记的钥匙串按实例目录隔离，复查使用 `--installer-keychain`。实测 44 项定义通过契约核验，日常只读入口按权限过滤。
 
 ## 已有部署时接入
 

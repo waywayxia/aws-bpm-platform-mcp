@@ -11,7 +11,11 @@ async def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',choices=['63','7'],required=True)
     parser.add_argument("--txguard", action="store_true", help="Also check the optional 7.1 extension")
+    parser.add_argument('--installer-keychain', action='store_true', help='Use this Mac’s verified 7.1GA installer instance')
     args=parser.parse_args()
+    if args.installer_keychain and args.version != '7':
+        parser.error('--installer-keychain requires --version 7')
+    command=['-m','aws_dynamic_mcp','--profile','inspect','--transport','stdio']
     env={'PYTHONPATH':str(ROOT/'src'),'LOG_LEVEL':'ERROR'}
     base='http://127.0.0.1:8088'
     if args.version=='63':
@@ -22,10 +26,12 @@ async def main():
     if args.version=='63':
         if not os.getenv('AWS_MCP_SID_BOOTSTRAP_SECRET'):raise SystemExit('Missing 6.3 bootstrap configuration')
         env.update(AWS_MCP_GATEWAY_URL=base,AWS_MCP_SID_TYPE='bootstrap',AWS_MCP_SID_BOOTSTRAP_SECRET=os.environ['AWS_MCP_SID_BOOTSTRAP_SECRET'])
+    elif args.installer_keychain:
+        command=['-E','-s',str(ROOT/'examples/inspect_installed_7.py')]
     else:
         if os.getenv('AWS_MCP_ADMIN_KEYCHAIN')!='1':raise SystemExit('Select the local administrator Keychain explicitly')
         env.update(AWS_MCP_ADMIN_KEYCHAIN='1')
-    params=StdioServerParameters(command=sys.executable,args=['-m','aws_dynamic_mcp','--profile','inspect','--transport','stdio'],
+    params=StdioServerParameters(command=sys.executable,args=command,
         env=env,cwd=str(ROOT))
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
@@ -44,7 +50,8 @@ async def main():
         extra={}
         if args.version=='7':
             result=await read('app_get',appId=app)
-            extra=dict(installed=result['installed'])
+            extra=dict(installed=result['installed'],active=result['active'])
+            if not result['installed'] or not result['active']:raise SystemExit('Target application is not active')
         if args.version=='7' and args.txguard:
             guard=await read('diagnostic_txguard_rules')
             extra=dict(installed=result['installed'],revision=guard['revision'],activeRules=len(guard['active']))

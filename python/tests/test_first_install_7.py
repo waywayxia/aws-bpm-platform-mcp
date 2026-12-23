@@ -39,6 +39,20 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ask.call_args.args[1], default)
         self.ins.client.post.assert_not_called()
 
+    async def test_inspect_stops_on_instance_change(self):
+        import inspect_installed_7 as bridge
+        client = bridge.InstanceInspect(self.instance)
+        try:
+            with patch.object(bridge, 'target', return_value=(self.home, '124', 42)), \
+                 patch.object(f.AdminItem, 'sign_in', AsyncMock()) as login:
+                with self.assertRaises(f.Stop):
+                    await client._issue_sid()
+                login.assert_not_called()
+                with self.assertRaises(f.Stop):
+                    await client._send_cmd_form({})
+        finally:
+            await client.close()
+
     def test_instance_scope(self):
         item = f.item_for(self.instance)
         self.assertNotEqual(item.service, f.item_for((self.home, '123', 43)).service)

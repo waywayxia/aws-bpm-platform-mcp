@@ -54,7 +54,15 @@ python3 scripts/package_app.py aws7
 
 ## 4. 只读验收与升级
 
-在 `python` 目录只运行目标版本命令。7 的检查脚本专用 macOS 钥匙串，其他系统可用宿主 stdio 检查网关状态、工具清单和 `model_list`。可选 `--txguard` 仅在已装扩展时使用。
+使用本机 7.1GA 首装向导登记过钥匙串时，在 `python` 目录运行下面的命令。它通过[按实例核对的只读入口](../python/examples/inspect_installed_7.py)启动 stdio，使用当前安装目录对应的登记项，不回退到旧 `LOCAL`。需保留原始候选包。服务进程切换时重新启动检查。
+
+```sh
+.venv/bin/python examples/check_skill_bridge.py --version 7 --installer-keychain
+```
+
+本机 1.0.3 首装实测 44 项发布定义，`inspect` 可见 13 项工具另加网关状态，返回已安装、已启动、2 张表单。首次创建发布记录时 `checksum` 为空，现有实现跳过此项比对。向导核对工具契约和包摘要，不能据此认定发布记录已生成校验和。
+
+如使用旧版维护钥匙串或 6.3GA 引导，在 `python` 目录只运行目标版本命令。7 的检查脚本专用 macOS 钥匙串，其他系统可用宿主 stdio 检查网关状态、工具清单和 `model_list`。可选 `--txguard` 仅在已装扩展时使用。
 
 ```sh
 uv run --frozen python examples/check_skill_bridge.py --version 63
