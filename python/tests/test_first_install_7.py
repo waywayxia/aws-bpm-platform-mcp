@@ -107,8 +107,40 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_no_seed(self):
         self.ins.environment = AsyncMock()
         self.ins.cmd = AsyncMock(return_value=None)
+        await self.ins.initialize(False)
+        self.ins.cmd.assert_awaited_once_with(f.TOOLS)
+
+    async def test_install_response_shapes(self):
+        for data in [{'info': {}}, {'result':'ok','data':{'info':{}}}, {'info':{f.FILE:'ok'}}]:
+            self.ins.client.post.return_value = httpx.Response(200, json=data, request=httpx.Request('POST',f.LOCAL))
+            self.assertIn('info', await self.ins.cmd(f.INSTALL))
         with self.assertRaises(f.Stop):
-            await self.ins.initialize(False)
+            await self.ins.cmd(f.ENV)
+
+    def test_uncertain_install_is_not_ack(self):
+        for data in [{}, {'result':'error','info':{}}, {'result':'warning','data':{'info':{}}},
+                     {'info':{'other':'ok'}}, {'info':{f.APP:'failed'}}, {'info':None}, {'success':False,'info':{}}]:
+            with self.assertRaises(f.Stop):
+                f.install_ack(data)
+
+    async def test_ambiguous_install_only_reads_back(self):
+        self.ins.staged.write_bytes(b'new')
+        self.ins.pending = AsyncMock(return_value=True)
+        self.ins.cmd = AsyncMock(side_effect=f.Stop('unknown'))
+        with patch.object(f.asyncio, 'sleep', AsyncMock()), self.assertRaises(f.Stop):
+            await self.ins.install(b'new')
+        self.ins.cmd.assert_awaited_once_with(f.INSTALL)
+
+    async def test_resume_requires_application(self):
+        with patch.object(f, 'package', return_value=b'x'), self.assertRaises(f.Stop):
+            await self.ins.run(resume=True)
+        self.ins.client.post.assert_not_called()
+
+    async def test_resume_no_confirmation(self):
+        self.ins.environment = AsyncMock()
+        self.ins.cmd = AsyncMock(return_value=None)
+        with patch('builtins.input', return_value=''):
+            await self.ins.initialize(False, resume=True)
         self.ins.cmd.assert_awaited_once_with(f.TOOLS)
 
     async def test_changed_no_seed(self):

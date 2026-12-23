@@ -104,6 +104,24 @@ def verify_catalog(data):
     require(len(actual) == 44 and actual == expected, '工具契约不符，保留现状，不自动覆盖')
 
 
+def install_ack(body):
+    # ApplicationInstallWeb.installApp uses toDataString(), not the usual envelope.
+    message = '安装请求未获明确确认，请先核对应用管理和日志，勿重复提交'
+    require(isinstance(body, dict) and body.get('result', 'ok') == 'ok'
+            and body.get('success', True) is not False and not body.get('errorCode'), message)
+    data = body.get('data', body)
+    require(isinstance(data, dict) and not data.get('error') and not data.get('errorCode')
+            and data.get('result', 'ok') == 'ok' and data.get('success', True) is not False, message)
+    info = data.get('info')
+    if isinstance(info, dict):
+        if not info:
+            return data
+        require(len(info) == 1 and next(iter(info)) in (APP, FILE), message)
+        info = next(iter(info.values()))
+    require(isinstance(info, str) and info.lower() in ('', 'ok'), message)
+    return data
+
+
 class Installer:
     def __init__(self, instance, client):
         self.instance, self.client = instance, client
@@ -122,9 +140,13 @@ class Installer:
         result = await self.client.post('/r/jd', data={'sid': self.session, 'cmd': name, **params})
         result.raise_for_status()
         body = result.json()
+        if name == INSTALL:
+            return install_ack(body)
         if name == TOOLS and body.get('result') == 'error' and body.get('errorCode') == 'NO_PUBLISHED_RELEASE':
             return None
-        require(body.get('result') == 'ok' and body.get('success') is not False, '平台未确认操作，请核对权限和平台日志')
+        stage = {LIST: '读取待安装列表', ENV: '管理员环境检查', TOOLS: '读取发布版', SEED: '首次发布'}[name]
+        require(body.get('result') == 'ok' and body.get('success') is not False,
+                stage + '未通过，请核对权限和平台日志')
         value = body.get('data')
         require(isinstance(value, dict), '平台响应结构不符合预期')
         return value
@@ -139,7 +161,7 @@ class Installer:
         require(not os.path.lexists(self.installed), '同 ID 应用已存在，不升级或覆盖')
         present = await self.pending()
         if not os.path.lexists(self.staged) and not present:
-            status('上传中，结果未知时先核对待安装目录')
+            status('正在上传 MCP 1.0.3…')
             self.guard()
             response = await self.client.post('/r/uf', params={'sid': self.session, 'appId': '_platform.infra',
                 'groupValue': 'amc', 'fileValue': 'installApp', 'repositoryName': '!appresource', 'extParam': ''},
@@ -149,17 +171,22 @@ class Installer:
         require(await self.pending() and not self.staged.is_symlink() and self.staged.is_file()
                 and self.staged.read_bytes() == data and not os.path.lexists(self.installed),
                 '待安装介质不符或应用已存在，不执行安装')
-        status('安装中，结果未知时先核对应用状态')
-        await self.cmd(INSTALL)
+        status('正在提交安装请求…')
+        try:
+            await self.cmd(INSTALL)
+        except (httpx.HTTPError, ValueError, Stop):
+            status('安装响应未确认，正在只读核对实际部署结果，不重发安装请求')
+        else:
+            status('安装请求已受理，正在核对文件和启动状态…')
         for _ in range(40):
             await asyncio.sleep(1.5)
             if (self.installed / 'manifest.xml').is_file():
                 try:
                     await self.environment()
-                except Stop:
+                except (Stop, httpx.HTTPError, ValueError):
                     continue
                 verify_files(self.home, data)
-                status('安装回读通过，应用响应正常')
+                status('MCP 1.0.3 安装成功，文件和管理员接口核验通过')
                 return
         raise Stop('安装启动结果待核对，禁止自动重装')
 
@@ -168,29 +195,35 @@ class Installer:
         require(data.get('appPath') and (self.home / 'bin' / data['appPath']).resolve() == self.installed,
                 '管理接口返回的应用路径与目标实例不符')
 
-    async def initialize(self, fresh):
+    async def initialize(self, fresh, resume=False):
         await self.environment()
         catalog = await self.cmd(TOOLS)
         if catalog is None:
             status('管理员检查通过，当前无已发布工具集')
-            if not fresh:
-                raise Stop('存量安装仅检查，不自动初始化。请先人工核对历史发布记录')
+            if not fresh and not resume:
+                status('应用已安装并运行，工具集未发布。可用“7平台继续初始化.command”单独处理')
+                return
             if input('确认新环境没有需保留的配置，输入 SEED 首次发布 44 项，回车跳过 > ').strip() != 'SEED':
                 return
             require(await self.cmd(TOOLS) is None, '发布状态已变化，取消初始化')
-            status('正在初始化，结果未知时请先查询发布版')
+            status('正在首次发布工具集…')
             await self.cmd(SEED)
             catalog = await self.cmd(TOOLS)
         verify_catalog(catalog)
         status('验收通过，44 项工具契约一致')
 
-    async def run(self):
+    async def run(self, resume=False):
         data = package()
         item = item_for(self.instance)
         print('本机 7.1GA', LOCAL, '\n实例目录', self.home, '\n钥匙串分组', item.name,
               '\n目标', APP, '1.0.3\nSHA-256', DIGEST)
         fresh = not os.path.lexists(self.installed)
-        print('未发现应用目录' if fresh else '已存在同名应用，只读检查，不覆盖')
+        if resume:
+            require(not fresh, '没有已安装的 MCP，继续初始化入口不会安装应用')
+            verify_files(self.home, data)
+            print('仅继续首次初始化，不安装或升级。已有发布版时只读核验。')
+        else:
+            print('未发现应用目录' if fresh else '已存在同名应用，只读检查，不覆盖')
         print('1 单次登录    2 登录后可选保存到本实例钥匙串    3 使用本实例钥匙串    0 退出')
         choice = input('确认目录和端口无误后选择 > ').strip()
         if choice not in ('1', '2', '3'):
@@ -222,14 +255,15 @@ class Installer:
             await self.install(data)
         else:
             verify_files(self.home, data)
-        await self.initialize(fresh)
+        await self.initialize(fresh, resume)
 
 
 async def main():
     require(sys.platform == 'darwin' and sys.stdin.isatty() and sys.stdout.isatty(), '请在本机独立终端运行')
     status('正在核对本机实例和安装包')
     async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, follow_redirects=False, timeout=90) as client:
-        await Installer(target(), client).run()
+        require(sys.argv[1:] in ([], ['--resume']), '不支持的启动选项')
+        await Installer(target(), client).run(resume=bool(sys.argv[1:]))
 
 
 if __name__ == '__main__':
