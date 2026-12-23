@@ -1,0 +1,38 @@
+{
+  "dataView": [],
+  "processGroupName": "",
+  "title": {
+    "extendcode": "",
+    "id": "",
+    "label": "",
+    "event": ""
+  },
+  "categoryName": "",
+  "userextendbehavior": [],
+  "hasStart": false,
+  "managed": false,
+  "appId": "",
+  "extendAICopilotConfig": {
+    "isEnableCopilot": true,
+    "copilotList": [
+      {
+        "uploadFileIds": []
+      }
+    ]
+  },
+  "isEnabledCopilot": false,
+  "extendConfig": {
+    "aiBuilding": []
+  },
+  "id": "",
+  "iconFontCode": "",
+  "iconFontColor": "",
+  "schemaVersion": 1,
+  "processGroupId": "",
+  "version": "1.0",
+  "manualSave": false,
+  "userextendbutton": [],
+  "isAICopilot": true,
+  "dwType": 1,
+  "hasAc": false
+}

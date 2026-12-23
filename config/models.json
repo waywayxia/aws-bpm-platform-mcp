@@ -1,0 +1,26 @@
+{
+  "aws63": {
+    "bo": {
+      "TOOL_RELEASE": "36c83b94-0a3e-426b-9d1c-4d4c411a5599",
+      "TOOL_DEFINITION": "7d99c342-d649-416f-b6a8-699f00c54bad",
+      "MODEL_PLAN": "6eafdf20-104c-40c9-adea-bebd218bcaff",
+      "IDEMPOTENCY": "f7d3fa99-fc35-48f3-932c-9688804de5fe"
+    },
+    "form": ["5873b294-9fc6-4576-adac-d89f136f55d2"],
+    "templates": ["工具集发布表单"],
+    "process": ["obj_f93b45724762465e8333f3a786f2a354"],
+    "dw": ["obj_35cb690f847348608066a2aa26f2d528"]
+  },
+  "aws7": {
+    "bo": {
+      "TOOL_RELEASE": "4557755a-18b7-4d24-8d8e-9257dc330bfb",
+      "TOOL_DEFINITION": "c6dbfd88-2584-4700-baf2-9eb6bab76fbd",
+      "MODEL_PLAN": "e59f5b2c-81a5-4b21-ab48-a8d50445d794",
+      "IDEMPOTENCY": "76225d20-45fd-4fe2-9022-5ef10bf719de"
+    },
+    "form": ["10efcde3-0409-4103-97a4-2a931e8e1c7a", "c7a37ff3-df34-4d3d-88f4-c57692123dc5"],
+    "templates": ["工具集发布", "工具集发布_m", "建模计划", "建模计划_m"],
+    "process": ["obj_a0002bfa0505400b87928c103da84b26", "obj_a7c812f0bfbd4342b27b4a65da07f9eb"],
+    "dw": ["obj_f14a5f1363564cf09b1dacc455652294", "obj_d20bab52ebfb4b7bb59d9625411198c5"]
+  }
+}

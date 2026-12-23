@@ -1,0 +1,37 @@
+subprojects {
+    apply plugin: 'java'
+    group = 'com.awspaas.user.apps.tools'
+    version = '0.1.0-rc.1'
+    def level = project.name == 'aws63' ? 8 : 17
+    def key = project.name.toUpperCase() + '_LIB'
+    def libs = providers.environmentVariable(key).orElse("${projectDir}/sdk")
+    repositories { mavenCentral() }
+    dependencies {
+        compileOnly fileTree(dir: libs.get(), include: ['**/*.jar'])
+        testRuntimeOnly fileTree(dir: libs.get(), include: ['**/*.jar'])
+        testCompileOnly fileTree(dir: libs.get(), include: ['**/*.jar'])
+        testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.0'
+        testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.0'
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = level
+        options.compilerArgs += ['-proc:none']
+        doFirst {
+            def core = level == 8 ? 'aws-infrastructure-core.jar' : 'aws-infrastructure-core-7.1.GA.jar'
+            if (!new File(libs.get(),core).isFile()) throw new GradleException("Set ${key} to the matching SDK directory containing ${core}")
+        }
+    }
+    test {
+        useJUnitPlatform()
+        def catalog = rootProject.file("contracts/${project.name}.json")
+        inputs.file(catalog)
+        systemProperty 'catalog', catalog.absolutePath
+    }
+    jar {
+        archiveFileName = 'com.awspaas.user.apps.tools.mcpserver.jar'
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+        manifest { attributes('BPM-Target': project.name, 'Implementation-Version': project.version) }
+    }
+}

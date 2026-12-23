@@ -1,0 +1,136 @@
+{
+  "optionsSet": {
+    "EXTTEXT6": {
+      "orderIndex": "80",
+      "control": "",
+      "title": "扩展文本6",
+      "enabled": "false"
+    },
+    "EXTTEXT7": {
+      "orderIndex": "90",
+      "control": "",
+      "title": "扩展文本7",
+      "enabled": "false"
+    },
+    "EXTTEXT8": {
+      "orderIndex": "100",
+      "control": "",
+      "title": "扩展文本8",
+      "enabled": "false"
+    },
+    "EXTTEXT9": {
+      "orderIndex": "110",
+      "control": "",
+      "title": "扩展文本9",
+      "enabled": "false"
+    },
+    "EXTTEXT2": {
+      "orderIndex": "40",
+      "control": "",
+      "title": "UI类型",
+      "enabled": "false"
+    },
+    "EXTDOUBLE1": {
+      "orderIndex": "180",
+      "control": "",
+      "title": "扩展浮点1",
+      "enabled": "false"
+    },
+    "EXTTEXT3": {
+      "orderIndex": "50",
+      "control": "",
+      "title": "默认值",
+      "enabled": "false"
+    },
+    "EXTTEXT4": {
+      "orderIndex": "60",
+      "control": "",
+      "title": "组件配置",
+      "enabled": "false"
+    },
+    "EXTDATE2": {
+      "orderIndex": "220",
+      "control": "",
+      "title": "扩展日期2",
+      "enabled": "false"
+    },
+    "BIG5NAME": {
+      "orderIndex": "20",
+      "control": "",
+      "title": "繁体名称",
+      "enabled": "false"
+    },
+    "EXTTEXT5": {
+      "orderIndex": "70",
+      "control": "",
+      "title": "扩展文本5",
+      "enabled": "false"
+    },
+    "EXTDATE1": {
+      "orderIndex": "210",
+      "control": "",
+      "title": "扩展日期1",
+      "enabled": "false"
+    },
+    "EXTTEXT1": {
+      "orderIndex": "30",
+      "control": "",
+      "title": "分类标识",
+      "enabled": "false"
+    },
+    "EXTDOUBLE3": {
+      "orderIndex": "200",
+      "control": "",
+      "title": "扩展浮点3",
+      "enabled": "false"
+    },
+    "EXTDOUBLE2": {
+      "orderIndex": "190",
+      "control": "",
+      "title": "扩展浮点2",
+      "enabled": "false"
+    },
+    "ENNAME": {
+      "orderIndex": "10",
+      "control": "",
+      "title": "英文名称",
+      "enabled": "false"
+    },
+    "EXTINT1": {
+      "orderIndex": "130",
+      "control": "",
+      "title": "是否必填",
+      "enabled": "false"
+    },
+    "EXTTEXT10": {
+      "orderIndex": "120",
+      "control": "",
+      "title": "扩展文本10",
+      "enabled": "false"
+    },
+    "EXTINT4": {
+      "orderIndex": "160",
+      "control": "",
+      "title": "扩展整数4",
+      "enabled": "false"
+    },
+    "EXTINT5": {
+      "orderIndex": "170",
+      "control": "",
+      "title": "扩展整数5",
+      "enabled": "false"
+    },
+    "EXTINT2": {
+      "orderIndex": "140",
+      "control": "",
+      "title": "只读编辑",
+      "enabled": "false"
+    },
+    "EXTINT3": {
+      "orderIndex": "150",
+      "control": "",
+      "title": "扩展整数3",
+      "enabled": "false"
+    }
+  }
+}

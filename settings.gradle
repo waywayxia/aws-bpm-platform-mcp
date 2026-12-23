@@ -1,0 +1,4 @@
+rootProject.name = 'aws-bpm-platform-mcp'
+include 'aws63', 'aws7'
+project(':aws63').projectDir = file('java/aws63')
+project(':aws7').projectDir = file('java/aws7')

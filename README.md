@@ -1,0 +1,33 @@
+# AWS BPM Platform MCP
+
+炎黄盈动 AWS 6.3GA 与 7.1GA 的 MCP 运行组件。配套 [Skill 仓库](https://github.com/waywayxia/aws-bpm-platform-skill) 提供建模约定、版本选择与验收步骤。宿主通过 stdio 调用 Python，Python 从平台的 Java 应用读取已发布工具，再通过 CMD 请求执行。
+
+**首版为离线候选版。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。此仓库提供源码和组装程序。首次装机还需要授权的对应版本 SDK 和 MCP 模型基包。没有模型时可以先验证 Python、编译 Java、比对 Skill。
+
+| 平台 | Java 模块 | 字节码 | 工具定义 | 默认本机地址 |
+|---|---|---|---|---|
+| 6.3GA | [aws63](java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
+| 7.1GA | [aws7](java/aws7/src) | Java 17 | [44 项](contracts/aws7.json) | `http://127.0.0.1:8088` |
+
+## 已有部署时接入
+
+使用 Python 3.11+ 和 uv。在仓库根目录执行以下离线逻辑测试，首次安装依赖需要访问包源。
+
+```sh
+cd python
+uv sync --locked
+uv run --frozen python -m unittest discover -s tests
+uv run --frozen aws-dynamic-mcp --help
+cd ..
+python3 scripts/check_skill.py /path/to/aws-bpm-platform-skill
+```
+
+按[接入与安装说明](docs/setup.md)准备账号，选用 [stdio 示例](config/stdio.example.toml)中的一组配置。Agent 先核对 `aws_gateway_status` 和 `tools/list`，再按本次授权执行。工具清单只描述发布基线，实际可见范围取决于平台发布记录、身份和客户端配置。
+
+## 修改及交付
+
+1. 选择对应的 Java 模块。业务权限和参数校验放在服务端，通用传输及客户端过滤在 [Python](python/src/aws_dynamic_mcp)。
+2. 变更工具时，同步对应版本 `contracts` 与 Skill 的 `references/*/tools.json`。运行 Gradle `test` 对照 Java 定义，再用 [check_skill.py](scripts/check_skill.py) 比较两个仓库。检查范围包括工具名、动作、必填项和只读属性。嵌套参数还需按运行时 Schema 验证。
+3. 按[构建与回退步骤](docs/setup.md)重新组装候选包，记录两仓提交号、平台版本、包摘要和实际验收结果。SDK、平台模型原件、部署配置、凭据、业务实例和二进制均留在受控环境。
+
+6.3GA 的附件示例需要单独建立样例表单和流程。7.1GA 的 TxGuard 规则和异常查询依赖增强应用，部分诊断还需要观测组件。当前包未包含这些扩展，也未包含现场试验用的事件、控制器及业务模型。

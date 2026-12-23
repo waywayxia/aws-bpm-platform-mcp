@@ -1,0 +1,146 @@
+{
+  "source": "本机7原生设计器entry-index-CJsQBpPH.js explicit customAction registry for item components; 2026-12-10",
+  "components": {
+    "AWSUI.Text": [
+      "change",
+      "input",
+      "keydown",
+      "focus",
+      "blur",
+      "validate",
+      "afterScanCode"
+    ],
+    "AWSUI.Textarea": [
+      "change",
+      "input",
+      "focus",
+      "blur",
+      "validate",
+      "afterScanCode"
+    ],
+    "AWSUI.Number": [
+      "change",
+      "input",
+      "keydown",
+      "focus",
+      "blur",
+      "validate",
+      "afterScanCode"
+    ],
+    "AWSUI.Currency": [
+      "change",
+      "input",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.ComboBox": [
+      "change",
+      "validate"
+    ],
+    "AWSUI.RadioGroups": [
+      "change",
+      "validate"
+    ],
+    "AWSUI.CheckboxGroups": [
+      "change",
+      "validate"
+    ],
+    "AWSUI.File": [
+      "change",
+      "afterUpload",
+      "afterSave",
+      "beforeUpload",
+      "validate",
+      "beforeDownLoad"
+    ],
+    "AWSUI.Date": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.Time": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.DateRange": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.DateTime": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.HTMLEditor": [
+      "change",
+      "validate"
+    ],
+    "AWSUI.Slider": [
+      "change",
+      "validate"
+    ],
+    "AWSUI.Button2": [],
+    "AWSUI.Rating": [
+      "change"
+    ],
+    "AWSUI.SwitchButton": [
+      "change"
+    ],
+    "AWSUI.Phone": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.Mail": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.IDCard": [
+      "change",
+      "focus",
+      "blur",
+      "validate"
+    ],
+    "AWSUI.GridDictionary": [
+      "change",
+      "selecting",
+      "validate",
+      "focus",
+      "blur"
+    ],
+    "AWSUI.FlatDictionary": [
+      "change",
+      "selecting",
+      "validate"
+    ],
+    "AWSUI.AddressSelector": [
+      "change",
+      "selecting",
+      "validate"
+    ],
+    "AWSUI.RelatedQuery": [
+      "change"
+    ],
+    "AWSUI.RelatedProcessTask": [
+      "change",
+      "selecting"
+    ],
+    "AWSUI.ProcessDefScope": [
+      "change",
+      "selecting"
+    ],
+    "AWSUI.BOAC": [
+      "change"
+    ]
+  }
+}

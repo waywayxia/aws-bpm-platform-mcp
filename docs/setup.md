@@ -1,0 +1,52 @@
+# 构建、安装与联调
+
+## 1. 准备离线候选包
+
+使用 JDK 17 运行 Gradle 8.5。`AWS63_LIB` 和 `AWS7_LIB` 分别指向经授权的 `bin/lib`。项目只编译引用平台库并在测试时加载它们。单版本可执行 `gradle :aws63:test :aws63:jar` 或 `gradle :aws7:test :aws7:jar`。
+
+```sh
+export AWS63_HOME=/path/to/awsinst63 AWS7_HOME=/path/to/awsinst7
+export AWS63_LIB="$AWS63_HOME/bin/lib" AWS7_LIB="$AWS7_HOME/bin/lib"
+gradle test jar
+python3 scripts/package_app.py aws63
+python3 scripts/package_app.py aws7
+```
+
+[组装脚本](../scripts/package_app.py)默认读取对应 `apps/install/com.awspaas.user.apps.tools.mcpserver`。也可用 `--source /path/to/reviewed-model-base` 指向经过审核的同版模型基包解压目录，根下应有 `repository` 和 `template`。若只有空平台，需要向原环境维护者获取这批模型。禁止拿另一个版本的模型凑齐文件。
+
+[模型清单](../config/models.json)固定 BO、表单、模板、维护流程和配套数据窗口。脚本只取当前定义，生成独立 manifest，加入本次构建的 JAR。检查目标版本、字节码、XML、文件路径和 ZIP 完整性后输出 `dist/<target>/*.app` 和 `.sha256`。模型正文保留原样，交付前人工核对模板脚本、数据范围和维护权限。没有导出数据库行、菜单授权、平台 SDK 或启动配置。若重新建模导致 ID 变化，需一起调整清单、对应模块 `config/McpProcesses.java` 和模型内部关联，再重新验证。
+
+## 2. 在隔离测试环境安装
+
+1. 先核对平台版本、应用 ID 和包摘要。候选包的产品版本为 `1.0`，构建号为 `3`。已有同 ID 应用时停止首次安装流程，按下方升级流程处理。不要覆盖包含业务试验模型的开发应用。
+2. 通过平台应用管理上传对应 `.app`，检查依赖并安装，核对启动状态和 CMD 注册。先限制维护流程、数据窗口和工具定义访问范围，仅向获授权管理员开放。普通账号应无法从窗口直接维护或读取管理数据。未完成权限验收前不要对外开放。
+3. 检查 `BO_EU_MCP_TOOL_RELEASE`（发布版）、`BO_EU_MCP_TOOL_DEFINITION`（工具定义）、`BO_EU_MCP_MODEL_PLAN`（建模计划）、`BO_EU_MCP_IDEMPOTENCY`（幂等记录）。检查大文本字段和流程绑定。6.3GA 共用一个维护流程，7.1GA 使用两个。核对运行状态和表单后再初始化。
+4. 仅在确认没有已有发布数据的空环境，由平台管理员通过已认证的控制台 POST 调用 `com.awspaas.user.apps.tools.mcpserver_seed_modeling_tools`，参数为 `confirm=SEED_MODELING_TOOLS`。这是写操作。检查唯一已发布版本、定义数、校验和和大文本可读性。失败时先查平台结果，避免盲目重放。
+
+## 3. 选择连接身份
+
+| Profile | 范围 | 身份 |
+|---|---|---|
+| `inspect` | 固定本机 stdio，只读子集 | 6.3GA 普通引导，7.1GA 独立管理会话 |
+| `business` | 启动、办理、查状态等业务操作 | 独立普通账号引导，POST CMD |
+| `app-admin` | 7.1GA 应用管理 | 单独 stdio 进程，远程用 `--remote NAME` 指向预配置 HTTPS 目标 |
+| `default` | 动态发布的工具 | 按目标平台授权配置，可能包含写入能力 |
+
+`maintenance` 由维护脚本使用。普通业务进程不得混入管理凭据。客户端过滤不能替代服务端权限，普通身份应无法执行 `app.get`、修改工具或操作其他人的任务。
+
+两版新代码默认关闭引导。需要启用时，由配置管理员在受控环境使用 `com.awspaas.user.apps.tools.mcpserver_configureSidBootstrap`，传入 `confirm=SET_SID_BOOTSTRAP`，明确设置 `uid` 为独立普通服务账号、`allowedIps` 为实际允许来源、`enabled=true`，`secret` 用至少 32 位的随机密钥。历史管理员引导配置不兼容。仅由本机密钥管理设施向对应客户端注入 `AWS_MCP_SID_BOOTSTRAP_SECRET`。不在仓库、命令行或日志中填写密钥。业务模式另设 `AWS_MCP_GATEWAY_URL` 和 `AWS_MCP_SID_TYPE=bootstrap`。
+
+7.1GA 本机 macOS 可在 `python` 目录运行 `uv run --frozen python examples/keychain_7_admin.py`，核对目标后选 1 登记专用管理身份。其他系统可给独立管理进程注入 `AWS_MCP_ADMIN_SID`，或使用已配置的管理会话服务。参见 [profiles.py](../python/src/aws_dynamic_mcp/profiles.py)。
+
+## 4. 只读验收与升级
+
+在 `python` 目录只运行目标版本命令。7 的检查脚本专用 macOS 钥匙串，其他系统可用宿主 stdio 检查网关状态、工具清单和 `model_list`。可选 `--txguard` 仅在已装扩展时使用。
+
+```sh
+uv run --frozen python examples/check_skill_bridge.py --version 63
+AWS_MCP_ADMIN_KEYCHAIN=1 uv run --frozen python examples/check_skill_bridge.py --version 7
+```
+
+检查工具只读注解、网关连接、表单数量与目标应用。另用测试账号验收拒绝路径和一条完整业务链，核对办理人、审批意见、流程终态和业务数据。离线测试不证明新包能安装或在线办理。
+
+升级前备份原应用包、模型、配置 BO 和相关大文本存储，记录发布校验和。在同版克隆环境核对新增字段、构建号及自定义代码差异。7 可先用 [sync_7_tools.py](../python/examples/sync_7_tools.py) 预览定义差异，经审批再选择具体动作。6.3GA 逐项比对后走管理员维护。不要自动全量初始化已有环境。失败时停止新请求，按平台恢复流程还原原包和同一时间点数据，重新核对发布版、权限和业务回读。

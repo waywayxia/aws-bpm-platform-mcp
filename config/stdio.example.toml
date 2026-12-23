@@ -1,0 +1,15 @@
+# 只选当前运行的平台。把路径替换为本机绝对路径，凭据由宿主单独注入。
+[mcp_servers.bpm63_inspect]
+command = "uv"
+args = ["--directory", "/path/to/aws-bpm-platform-mcp/python", "run", "--frozen", "aws-dynamic-mcp", "--profile", "inspect", "--transport", "stdio"]
+env_vars = ["AWS_MCP_SID_BOOTSTRAP_SECRET"]
+[mcp_servers.bpm63_inspect.env]
+AWS_MCP_GATEWAY_URL = "http://127.0.0.1:8088/portal"
+AWS_MCP_SID_TYPE = "bootstrap"
+
+# 7.1GA 示例使用 macOS 已登记的独立管理账号，其他系统按部署文档配置。
+# [mcp_servers.bpm7_inspect]
+# command = "uv"
+# args = ["--directory", "/path/to/aws-bpm-platform-mcp/python", "run", "--frozen", "aws-dynamic-mcp", "--profile", "inspect", "--transport", "stdio"]
+# [mcp_servers.bpm7_inspect.env]
+# AWS_MCP_ADMIN_KEYCHAIN = "1"
