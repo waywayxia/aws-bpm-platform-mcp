@@ -24,6 +24,11 @@ APPLICATIONS = frozenset({
 })
 
 
+MODELING = frozenset({
+    'model.list', 'model.discover', 'model.impact', 'model.plan', 'model.validate', 'model.apply',
+    'form.describe', 'process.describe', 'process.version.list', 'process.version.create_draft',
+    'dictionary.get', 'dictionary.create', 'form.configure.key_dictionary', 'form.configure.grid_dictionary',
+})
 GUARD_APP = 'com.awspaas.user.apps.txguard7'
 GUARD_READ = frozenset({GUARD_APP + '_' + action for action in ('status','catalog','preview','records','history','statistics')})
 GUARD_MODELS = frozenset({'model.list','model.discover','model.plan','model.validate','model.apply'})
@@ -44,7 +49,7 @@ class ProfileGateway(AwsGatewayClient):
     def __init__(self, settings, *, profile: str, transport=None):
         self._write_cmd = None
         self._profile = profile
-        self._allowed = {'business': BUSINESS, 'app-admin': APPLICATIONS, 'maintenance': DIAGNOSTICS, 'guard-models': GUARD_MODELS, 'inspect': INSPECT}[profile]
+        self._allowed = {'business': BUSINESS, 'modeling': MODELING, 'app-admin': APPLICATIONS, 'maintenance': DIAGNOSTICS, 'guard-models': GUARD_MODELS, 'inspect': INSPECT}[profile]
         self._inspected = {}
         super().__init__(settings, transport=transport, trust_env=False)
 
@@ -53,7 +58,7 @@ class ProfileGateway(AwsGatewayClient):
         discovery = command == self.settings.capabilities_cmd
         execute = command == self.settings.execute_cmd and params.get('actionCode') in self._allowed
         preview = command == DEFINITIONS_CMD and params == {'action': 'sync_preview'}
-        if self._profile in ('guard-models', 'inspect') and not (discovery or execute):
+        if self._profile in ('guard-models', 'inspect', 'modeling', 'business') and not (discovery or execute):
             raise AwsGatewayError('当前通道未开放该操作', error_code='PROFILE_FORBIDDEN')
         if self._profile == 'maintenance':
             apply = (command == DEFINITIONS_CMD and params.get('action') == 'sync_apply'
@@ -64,7 +69,8 @@ class ProfileGateway(AwsGatewayClient):
                 raise AwsGatewayError('当前通道未开放该操作', error_code='PROFILE_FORBIDDEN')
         readonly = discovery or preview or command in GUARD_READ or (execute and params.get('actionCode') in DIAGNOSTICS | {
             'app.get', 'app.plugin_listener.get', 'process.start.check', 'process.status.get', 'task.list.mine',
-            'form.runtime.get', 'form.grid.list', 'dw.query'
+            'form.runtime.get', 'form.grid.list', 'dw.query', 'model.list', 'model.discover',
+            'model.impact', 'process.describe', 'form.describe', 'dictionary.get', 'process.version.list'
         })
         sid = await self._get_sid()
         for attempt in range(2):

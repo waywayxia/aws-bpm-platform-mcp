@@ -7,9 +7,10 @@ from aws_dynamic_mcp.server import DynamicMcpServer, ServerSettings
 
 
 class InstanceInspect(ConsoleAdminGateway):
-    def __init__(self, instance):
+    def __init__(self, instance, *, profile='inspect'):
+        require(profile in ('inspect','modeling'), '不支持此管理通道')
         self.instance = instance
-        super().__init__(GatewaySettings(LOCAL, timeout_seconds=30), profile='inspect',
+        super().__init__(GatewaySettings(LOCAL, timeout_seconds=90 if profile=='modeling' else 30), profile=profile,
                          username=None, password=None, excluded=set(), item=item_for(instance))
 
     async def _issue_sid(self):

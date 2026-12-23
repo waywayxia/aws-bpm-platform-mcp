@@ -12,3 +12,17 @@ args = ["-E", "-s", "/path/to/aws-bpm-platform-mcp/python/examples/inspect_insta
 # [mcp_servers.bpm63_inspect.env]
 # AWS_MCP_GATEWAY_URL = "http://127.0.0.1:8088/portal"
 # AWS_MCP_SID_TYPE = "bootstrap"
+
+# 建模有写入能力。核对实例及授权范围后，按需取消注释。
+# [mcp_servers.bpm7_modeling]
+# command = "/path/to/aws-bpm-platform-mcp/python/.venv/bin/python"
+# args = ["-E", "-s", "/path/to/aws-bpm-platform-mcp/python/examples/instance_7.py", "--modeling"]
+
+# 两个独立普通用户，各自完成一次终端登记。别名只用于选择登记项。
+# [mcp_servers.bpm7_submitter]
+# command = "/path/to/aws-bpm-platform-mcp/python/.venv/bin/python"
+# args = ["-E", "-s", "/path/to/aws-bpm-platform-mcp/python/examples/instance_7.py", "--business", "submitter"]
+
+# [mcp_servers.bpm7_reviewer]
+# command = "/path/to/aws-bpm-platform-mcp/python/.venv/bin/python"
+# args = ["-E", "-s", "/path/to/aws-bpm-platform-mcp/python/examples/instance_7.py", "--business", "reviewer"]
