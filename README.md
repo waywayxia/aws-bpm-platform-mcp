@@ -7,7 +7,7 @@
 | 平台 | Java 模块 | 字节码 | 工具定义 | 默认本机地址 |
 |---|---|---|---|---|
 | 6.3GA | [aws63](java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
-| 7.1GA | [aws7](java/aws7/src) | Java 17 | [50 项候选](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
+| 7.1GA | [aws7](java/aws7/src) | Java 17 | [50 项已验证](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
 
 ## 7.1GA 本机首次安装
 
@@ -28,7 +28,7 @@ python3 scripts/check_skill.py /path/to/aws-bpm-platform-skill
 
 按[接入与安装说明](docs/setup.md)准备账号，选用 [stdio 示例](config/stdio.example.toml)中的一组配置。Agent 先核对 `aws_gateway_status` 和 `tools/list`，再按本次授权执行。工具清单只描述发布基线，实际可见范围取决于平台发布记录、身份和客户端配置。
 
-1.0.4 候选包的[任务表单、子表和数据视图](docs/business-7.md)提供六项新增工具。存量应用单独升级，首次安装向导不会覆盖已安装应用。
+1.0.4 的[任务表单、子表和数据视图](docs/business-7.md)提供六项新增工具。从 1.0.3 升级可由 Agent 使用[无交互升级脚本](python/examples/upgrade_7.py)，参见[版本检查、快照与恢复](docs/setup.md#5-本机-71ga-无交互升级)。本机实测 44 项原定义保持一致，升级后 50 项，六项新增动作已通过普通业务 stdio 验证。
 
 ## 修改及交付
 

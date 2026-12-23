@@ -73,7 +73,7 @@ def assemble(target, source):
   <installListener/><pluginListener/><startListener/><stopListener/><upgradeListener/><uninstallListener/>
   <reloadable>true</reloadable><requires><require appId="com.actionsoft.apps.dict" notActiveHandler="{handler}" res="false"/></requires>
   <properties/><allowStartup>true</allowStartup><allowUpgradeByStore>false</allowUpgradeByStore>
-  <depend versions="{v}" env="">{dep}</depend><modelAdministrator/><icon code="&amp;#xe64f;" color="#009688"/>
+  <depend versions="{v}" env="">{dep}</depend><modelAdministrator/>{"<installDate/>" if target == "aws7" else ""}<icon code="&amp;#xe64f;" color="#009688"/>
 </app>'''.encode()
     for name, data in files.items():
         if name.endswith(('.xml', '.bpmn')):

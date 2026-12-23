@@ -26,7 +26,7 @@ APP = 'com.awspaas.user.apps.tools.mcpserver'
 FILE = APP + '.app'
 PACKAGES = {
     '3': (ROOT / 'dist/aws7' / FILE, 'b3e8297302407aac49bb2925e8100fda2afe66fe3c5ecf41e5c478eab2617755', 'aws7-1.0.3.json', 44),
-    '4': (ROOT / 'dist/aws7/1.0.4' / FILE, '624433f334388f258b72d27c9804f95a45f887975def67a269b63fbaac5c31c0', 'aws7.json', 50),
+    '4': (ROOT / 'dist/aws7/1.0.4' / FILE, '823cd4723227d035a47aafc13dc41d53df82f6a3073e7e6eb4661da38600b2a9', 'aws7.json', 50),
 }
 BUILD = '4'
 PACKAGE, DIGEST, CONTRACT, COUNT = PACKAGES[BUILD]

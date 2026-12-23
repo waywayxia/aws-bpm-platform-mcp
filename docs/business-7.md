@@ -1,6 +1,6 @@
 # 7.1GA 任务表单、子表与数据视图
 
-1.0.4 候选构建增加六项业务工具。1.0.3 已发布 44 项，升级包后按 `sync_preview` 检查差异，选择本表六个动作做增量同步，并用 `tools/list` 核对实际可见范围。旧环境不要重新全量初始化。`business` 通道使用普通业务身份，`inspect` 和 `app-admin` 不提供这六项。命令执行后由 Java 取得调用人会话，按本人活动人工任务、表单与行权限继续校验。
+1.0.4 构建增加六项业务工具。1.0.3 已发布 44 项，升级包后按 `sync_preview` 检查差异，选择本表六个动作做增量同步，并用 `tools/list` 核对实际可见范围。旧环境不要重新全量初始化。`business` 通道使用普通业务身份，`inspect` 和 `app-admin` 不提供这六项。命令执行后由 Java 取得调用人会话，按本人活动人工任务、表单与行权限继续校验。
 
 | MCP 工具 | 动作 | 必填参数 | 返回与限制 |
 |---|---|---|---|
@@ -38,4 +38,6 @@
 
 ## 验证范围
 
-7.1GA 单节点上的原生新版设计页、流程组绑定、主表与明细真实读写、旧版本拒绝、复核只读、两组台账数据和合计已分段验证。Java 业务方法在独立测试进程调用平台，真实服务仍为 1.0.3。候选包内新增 Handler、工具增量同步和 stdio 调用须在升级后整体验收。单元测试见 [BusinessRuntime7Test](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/BusinessRuntime7Test.java)。
+本机 7.1GA 单节点已通过 [1.0.3 → 1.0.4 升级](setup.md#5-本机-71ga-无交互升级)。原 44 项完整定义和发布绑定保持一致，新增六项后校验和有值，二次预览无差异。普通业务 `stdio` 可见 15 项业务工具及状态入口，实际执行了表单读取、保存、明细列表、新增、修改、移除及台账查询。过期行版本和复核员改额被拒绝，新单正常办结并有两条正式意见。新建普通和流程视图都使用新版入口。设计页初始化日志曾出现 `DataWindowUtil.hasDBImp` 的空 RDS 模型提示，实际视图保存与数据复验通过。未验证浏览器全交互、生产集群或成功发布后的完整降级。
+
+单元测试见 [BusinessRuntime7Test](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/BusinessRuntime7Test.java) 和[升级检查](../python/tests/test_upgrade_7.py)。
