@@ -1,0 +1,252 @@
+"""Interactive macOS installer for one local 7.1GA instance and the reviewed RC package."""
+import asyncio
+import getpass
+import hashlib
+import io
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import warnings
+from zipfile import ZipFile
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'python/src'))
+from aws_dynamic_mcp.admin_keychain import AdminItem, LOCAL
+from aws_dynamic_mcp.aws_gateway import AwsGatewayError
+from aws_dynamic_mcp.console_login import sign_in
+from aws_dynamic_mcp.models import CapabilitySnapshot
+
+APP = 'com.awspaas.user.apps.tools.mcpserver'
+FILE = APP + '.app'
+PACKAGE = ROOT / 'dist/aws7' / FILE
+DIGEST = 'b3e8297302407aac49bb2925e8100fda2afe66fe3c5ecf41e5c478eab2617755'
+AMC = 'CONSOLE_ADMIN_AMC_APPLICATION_'
+LIST = AMC + 'OPERATION_APP_LIST'
+INSTALL = AMC + 'INSTALL_APP_NEW'
+ENV = APP + '_environment'
+TOOLS = APP + '_capabilities'
+SEED = APP + '_seed_modeling_tools'
+REPORT = ROOT / 'dist/aws7/installer-status.json'
+
+
+class Stop(Exception):
+    """Display fixed local messages only."""
+
+
+def require(ok, message):
+    if not ok:
+        raise Stop(message)
+
+
+def status(code):
+    print(code, flush=True)
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    tmp = REPORT.with_suffix(f'.{os.getpid()}.tmp')
+    with tmp.open('x', encoding='utf8') as out:
+        json.dump({'stage': code, 'package': DIGEST}, out, ensure_ascii=False)
+    tmp.replace(REPORT)
+
+
+def target():
+    def query(*args):
+        return subprocess.check_output(['/usr/sbin/lsof', '-nP', *args], timeout=8,
+                                       stderr=subprocess.DEVNULL, text=True).splitlines()
+    pids = set(query('-iTCP:8088', '-sTCP:LISTEN', '-t'))
+    require(len(pids) == 1, '无法唯一确定 8088 监听进程')
+    pid = pids.pop()
+    cwd = [Path(v[1:]).resolve() for v in query('-a', '-p', pid, '-d', 'cwd', '-Fn') if v.startswith('n')]
+    require(len(cwd) == 1 and cwd[0].name == 'bin', '实例目录不明确')
+    home = cwd[0].parent
+    core = cwd[0] / 'lib/aws-infrastructure-core-7.1.GA.jar'
+    require('n' + str(core) in query('-p', pid, '-Fn') and core.is_file(), '未确认运行的 7.1GA 核心库')
+    for name in ('install', 'upload'):
+        folder = home / 'apps' / name
+        require(folder.is_dir() and folder.resolve() == folder, '平台应用目录异常')
+    return home, pid, home.stat().st_ino
+
+
+def item_for(instance):
+    home, _, inode = instance
+    key = hashlib.sha256(f'{home}:{inode}'.encode()).hexdigest()[:20]
+    return AdminItem('INSTALL7_' + key, LOCAL)
+
+
+def package():
+    data = PACKAGE.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == DIGEST, '安装包与审核的 1.0.3 摘要不同')
+    return data
+
+
+def verify_files(home, data):
+    folder = home / 'apps/install' / APP
+    with ZipFile(io.BytesIO(data)) as z:
+        for name in z.namelist():
+            if name == 'manifest.xml':
+                continue
+            path = folder / name
+            require(path.resolve() == path and path.read_bytes() == z.read(name), '安装文件不匹配，停止初始化')
+    from xml.etree import ElementTree as ET
+    manifest = ET.parse(folder / 'manifest.xml')
+    require(manifest.findtext('{*}version') == '1.0' and manifest.findtext('{*}buildNo') == '3', '应用版本不匹配')
+
+
+def verify_catalog(data):
+    tools = CapabilitySnapshot.from_payload(data).capabilities
+    actual = {t.tool_name: dict(action=t.action_code, readOnly=t.read_only,
+                                required=t.input_schema.get('required', [])) for t in tools}
+    expected = json.loads((ROOT / 'contracts/aws7.json').read_text(encoding='utf8'))
+    require(len(actual) == 44 and actual == expected, '工具契约不符，保留现状，不自动覆盖')
+
+
+class Installer:
+    def __init__(self, instance, client):
+        self.instance, self.client = instance, client
+        self.home = instance[0]
+        self.installed = self.home / 'apps/install' / APP
+        self.staged = self.home / 'apps/upload' / FILE
+        self.session = None
+
+    def guard(self):
+        require(target() == self.instance, '运行实例已变化，请重新启动向导')
+
+    async def cmd(self, name):
+        params = {LIST: {'type': '0'}, INSTALL: {'appId': APP}, ENV: {}, TOOLS: {},
+                  SEED: {'confirm': 'SEED_MODELING_TOOLS'}}[name]
+        self.guard()
+        result = await self.client.post('/r/jd', data={'sid': self.session, 'cmd': name, **params})
+        result.raise_for_status()
+        body = result.json()
+        if name == TOOLS and body.get('result') == 'error' and body.get('errorCode') == 'NO_PUBLISHED_RELEASE':
+            return None
+        require(body.get('result') == 'ok' and body.get('success') is not False, '平台未确认操作，请核对权限和平台日志')
+        value = body.get('data')
+        require(isinstance(value, dict), '平台响应结构不符合预期')
+        return value
+
+    async def pending(self):
+        rows = (await self.cmd(LIST)).get('list')
+        require(isinstance(rows, list) and all(isinstance(r, dict) and r.get('appId') for r in rows),
+                '未能验证原生安装列表')
+        return any(r['appId'] == APP for r in rows)
+
+    async def install(self, data):
+        require(not os.path.lexists(self.installed), '同 ID 应用已存在，不升级或覆盖')
+        present = await self.pending()
+        if not os.path.lexists(self.staged) and not present:
+            status('上传中，结果未知时先核对待安装目录')
+            self.guard()
+            response = await self.client.post('/r/uf', params={'sid': self.session, 'appId': '_platform.infra',
+                'groupValue': 'amc', 'fileValue': 'installApp', 'repositoryName': '!appresource', 'extParam': ''},
+                files={'file': (FILE, data, 'application/octet-stream')})
+            response.raise_for_status()
+            require(response.json()['data']['result'] == 'ok', '上传未确认，请先查待安装列表')
+        require(await self.pending() and not self.staged.is_symlink() and self.staged.is_file()
+                and self.staged.read_bytes() == data and not os.path.lexists(self.installed),
+                '待安装介质不符或应用已存在，不执行安装')
+        status('安装中，结果未知时先核对应用状态')
+        await self.cmd(INSTALL)
+        for _ in range(40):
+            await asyncio.sleep(1.5)
+            if (self.installed / 'manifest.xml').is_file():
+                try:
+                    await self.environment()
+                except Stop:
+                    continue
+                verify_files(self.home, data)
+                status('安装回读通过，应用响应正常')
+                return
+        raise Stop('安装启动结果待核对，禁止自动重装')
+
+    async def environment(self):
+        data = await self.cmd(ENV)
+        require(data.get('appPath') and (self.home / 'bin' / data['appPath']).resolve() == self.installed,
+                '管理接口返回的应用路径与目标实例不符')
+
+    async def initialize(self, fresh):
+        await self.environment()
+        catalog = await self.cmd(TOOLS)
+        if catalog is None:
+            status('管理员检查通过，当前无已发布工具集')
+            if not fresh:
+                raise Stop('存量安装仅检查，不自动初始化。请先人工核对历史发布记录')
+            if input('确认新环境没有需保留的配置，输入 SEED 首次发布 44 项，回车跳过 > ').strip() != 'SEED':
+                return
+            require(await self.cmd(TOOLS) is None, '发布状态已变化，取消初始化')
+            status('正在初始化，结果未知时请先查询发布版')
+            await self.cmd(SEED)
+            catalog = await self.cmd(TOOLS)
+        verify_catalog(catalog)
+        status('验收通过，44 项工具契约一致')
+
+    async def run(self):
+        data = package()
+        item = item_for(self.instance)
+        print('本机 7.1GA', LOCAL, '\n实例目录', self.home, '\n钥匙串分组', item.name,
+              '\n目标', APP, '1.0.3\nSHA-256', DIGEST)
+        fresh = not os.path.lexists(self.installed)
+        print('未发现应用目录' if fresh else '已存在同名应用，只读检查，不覆盖')
+        print('1 单次登录    2 登录后可选保存到本实例钥匙串    3 使用本实例钥匙串    0 退出')
+        choice = input('确认目录和端口无误后选择 > ').strip()
+        if choice not in ('1', '2', '3'):
+            return
+        if choice == '3':
+            self.guard()
+            self.session = await item.sign_in()
+        else:
+            user = input('本实例管理员账号 > ').strip()
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', getpass.GetPassWarning)
+                password = getpass.getpass('控制台口令（不回显）> ')
+            require(user and password, '输入不完整')
+            self.guard()
+            self.session = await sign_in(LOCAL, user, password)
+        await self.pending()
+        status('原生登录和安装列表读取通过')
+        if choice == '2':
+            print('保存后，同一 Python 解释器运行的其他程序也可能获得该项读取权限。')
+            if input('输入 SAVE 保存或更新此实例的登录，直接回车不保存 > ').strip() == 'SAVE':
+                self.guard()
+                item.save(user, password)
+                print('已保存到本实例专用钥匙串项')
+        if choice != '3':
+            del password
+        if fresh:
+            if input('输入 INSTALL 上传并安装本机 MCP 1.0.3，回车退出 > ').strip() != 'INSTALL':
+                return
+            await self.install(data)
+        else:
+            verify_files(self.home, data)
+        await self.initialize(fresh)
+
+
+async def main():
+    require(sys.platform == 'darwin' and sys.stdin.isatty() and sys.stdout.isatty(), '请在本机独立终端运行')
+    status('正在核对本机实例和安装包')
+    async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, follow_redirects=False, timeout=90) as client:
+        await Installer(target(), client).run()
+
+
+if __name__ == '__main__':
+    logging.disable(logging.CRITICAL)
+    try:
+        asyncio.run(main())
+    except Stop as exc:
+        status(str(exc))
+    except (EOFError, KeyboardInterrupt):
+        status('已中断，请先核对操作结果')
+    except AwsGatewayError as exc:
+        status('请核对钥匙串登记' if str(exc.error_code).startswith('KEYCHAIN_') else '登录未通过，请通过原生控制台确认认证要求')
+    except Exception:
+        status('操作结果未确认，请核对安装包、平台状态和日志，不要重复提交')
+    finally:
+        if sys.stdin.isatty():
+            try:
+                input('按回车关闭窗口 > ')
+            except (EOFError, KeyboardInterrupt):
+                pass
