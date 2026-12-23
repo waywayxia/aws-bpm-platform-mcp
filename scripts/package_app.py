@@ -67,7 +67,7 @@ def assemble(target, source):
     v, dep, handler = ('6.3', '_bpm.portal', 'none') if target == 'aws63' else ('7.0', '_platform.infra', 'warning')
     files['manifest.xml'] = f'''<?xml version="1.0" encoding="UTF-8"?>
 <app xmlns="http://www.actionsoft.com.cn/app">
-  <name>MCP服务管理</name><version>1.0</version><buildNo>3</buildNo>
+  <name>MCP服务管理</name><version>1.0</version><buildNo>{4 if target == 'aws7' else 3}</buildNo>
   <developer id="00000000000000000000000000000000" tablePrefix="EU" url="http://www.awspaas.com">AWSPaaS-EndUser</developer>
   <categoryVisible>true</categoryVisible><description>MCP candidate {target}</description><details/>
   <installListener/><pluginListener/><startListener/><stopListener/><upgradeListener/><uninstallListener/>
@@ -81,7 +81,10 @@ def assemble(target, source):
     jar = (ROOT / 'java' / target / 'build/libs' / (APP + '.jar')).read_bytes()
     verify_jar(jar, target)
     files[f'lib/{APP}.jar'] = jar
-    out = ROOT / 'dist' / target / (APP + '.app')
+    folder = ROOT / 'dist' / target
+    if target == 'aws7':
+        folder = folder / '1.0.4'
+    out = folder / (APP + '.app')
     out.parent.mkdir(parents=True, exist_ok=True)
     data = io.BytesIO()
     with ZipFile(data, 'w') as archive:

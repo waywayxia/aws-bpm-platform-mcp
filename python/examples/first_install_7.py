@@ -24,8 +24,12 @@ from aws_dynamic_mcp.models import CapabilitySnapshot
 
 APP = 'com.awspaas.user.apps.tools.mcpserver'
 FILE = APP + '.app'
-PACKAGE = ROOT / 'dist/aws7' / FILE
-DIGEST = 'b3e8297302407aac49bb2925e8100fda2afe66fe3c5ecf41e5c478eab2617755'
+PACKAGES = {
+    '3': (ROOT / 'dist/aws7' / FILE, 'b3e8297302407aac49bb2925e8100fda2afe66fe3c5ecf41e5c478eab2617755', 'aws7-1.0.3.json', 44),
+    '4': (ROOT / 'dist/aws7/1.0.4' / FILE, '624433f334388f258b72d27c9804f95a45f887975def67a269b63fbaac5c31c0', 'aws7.json', 50),
+}
+BUILD = '4'
+PACKAGE, DIGEST, CONTRACT, COUNT = PACKAGES[BUILD]
 AMC = 'CONSOLE_ADMIN_AMC_APPLICATION_'
 LIST = AMC + 'OPERATION_APP_LIST'
 INSTALL = AMC + 'INSTALL_APP_NEW'
@@ -115,9 +119,23 @@ def item_for(instance):
     return AdminItem('INSTALL7_' + key, LOCAL)
 
 
+def select_build(home):
+    # One interactive process serves exactly one local instance. Never replace an installed build.
+    from xml.etree import ElementTree as ET
+    global BUILD, PACKAGE, DIGEST, CONTRACT, COUNT
+    folder = home / 'apps/install' / APP
+    build = '4'
+    if os.path.lexists(folder):
+        require(not folder.is_symlink() and (folder / 'manifest.xml').is_file(), '无法确定已安装版本')
+        build = ET.parse(folder / 'manifest.xml').findtext('{*}buildNo')
+    require(build in PACKAGES, '现有构建不在本向导的校验清单中')
+    BUILD = build
+    PACKAGE, DIGEST, CONTRACT, COUNT = PACKAGES[build]
+
+
 def package():
     data = PACKAGE.read_bytes()
-    require(hashlib.sha256(data).hexdigest() == DIGEST, '安装包与审核的 1.0.3 摘要不同')
+    require(hashlib.sha256(data).hexdigest() == DIGEST, f'安装包与审核的 1.0.{BUILD} 摘要不同')
     return data
 
 
@@ -131,15 +149,15 @@ def verify_files(home, data):
             require(path.resolve() == path and path.read_bytes() == z.read(name), '安装文件不匹配，停止初始化')
     from xml.etree import ElementTree as ET
     manifest = ET.parse(folder / 'manifest.xml')
-    require(manifest.findtext('{*}version') == '1.0' and manifest.findtext('{*}buildNo') == '3', '应用版本不匹配')
+    require(manifest.findtext('{*}version') == '1.0' and manifest.findtext('{*}buildNo') == BUILD, '应用版本不匹配')
 
 
 def verify_catalog(data):
     tools = CapabilitySnapshot.from_payload(data).capabilities
     actual = {t.tool_name: dict(action=t.action_code, readOnly=t.read_only,
                                 required=t.input_schema.get('required', [])) for t in tools}
-    expected = json.loads((ROOT / 'contracts/aws7.json').read_text(encoding='utf8'))
-    require(len(actual) == 44 and actual == expected, '工具契约不符，保留现状，不自动覆盖')
+    expected = json.loads((ROOT / 'contracts' / CONTRACT).read_text(encoding='utf8'))
+    require(len(actual) == COUNT and actual == expected, '工具契约不符，保留现状，不自动覆盖')
 
 
 def install_ack(body):
@@ -199,7 +217,7 @@ class Installer:
         require(not os.path.lexists(self.installed), '同 ID 应用已存在，不升级或覆盖')
         present = await self.pending()
         if not os.path.lexists(self.staged) and not present:
-            status('正在上传 MCP 1.0.3…')
+            status(f'正在上传 MCP 1.0.{BUILD}…')
             self.guard()
             response = await self.client.post('/r/uf', params={'sid': self.session, 'appId': '_platform.infra',
                 'groupValue': 'amc', 'fileValue': 'installApp', 'repositoryName': '!appresource', 'extParam': ''},
@@ -224,7 +242,7 @@ class Installer:
                 except (Stop, httpx.HTTPError, ValueError):
                     continue
                 verify_files(self.home, data)
-                status('MCP 1.0.3 安装成功，文件和管理员接口核验通过')
+                status(f'MCP 1.0.{BUILD} 安装成功，文件和管理员接口核验通过')
                 return
         raise Stop('安装启动结果待核对，禁止自动重装')
 
@@ -241,20 +259,20 @@ class Installer:
             if not fresh and not resume:
                 status('应用已安装并运行，工具集未发布。可用“7平台继续初始化.command”单独处理')
                 return
-            if prompt('确认没有需保留的配置，回车首次发布 44 项，0 跳过', 'SEED') != 'SEED':
+            if prompt(f'确认没有需保留的配置，回车首次发布 {COUNT} 项，0 跳过', 'SEED') != 'SEED':
                 return
             require(await self.cmd(TOOLS) is None, '发布状态已变化，取消初始化')
             status('正在首次发布工具集…')
             await self.cmd(SEED)
             catalog = await self.cmd(TOOLS)
         verify_catalog(catalog)
-        status('验收通过，44 项工具契约一致')
+        status(f'验收通过，{COUNT} 项工具契约一致')
 
     async def run(self, resume=False):
         data = package()
         item = item_for(self.instance)
         print('本机 7.1GA', LOCAL, '\n实例目录', self.home, '\n钥匙串分组', item.name,
-              '\n目标', APP, '1.0.3\nSHA-256', DIGEST)
+              '\n目标', APP, f'1.0.{BUILD}\nSHA-256', DIGEST)
         fresh = not os.path.lexists(self.installed)
         if resume:
             require(not fresh, '没有已安装的 MCP，继续初始化入口不会安装应用')
@@ -292,7 +310,7 @@ class Installer:
         if choice != '3':
             del password
         if fresh:
-            if prompt('回车上传并安装本机 MCP 1.0.3，0 退出', 'INSTALL') != 'INSTALL':
+            if prompt(f'回车上传并安装本机 MCP 1.0.{BUILD}，0 退出', 'INSTALL') != 'INSTALL':
                 return
             await self.install(data)
         else:
@@ -302,10 +320,12 @@ class Installer:
 
 async def main():
     require(sys.platform == 'darwin' and sys.stdin.isatty() and sys.stdout.isatty(), '请在本机独立终端运行')
+    instance = target()
+    select_build(instance[0])
     status('正在核对本机实例和安装包')
     async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, follow_redirects=False, timeout=90) as client:
         require(sys.argv[1:] in ([], ['--resume']), '不支持的启动选项')
-        await Installer(target(), client).run(resume=bool(sys.argv[1:]))
+        await Installer(instance, client).run(resume=bool(sys.argv[1:]))
 
 
 if __name__ == '__main__':

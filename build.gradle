@@ -1,7 +1,7 @@
 subprojects {
     apply plugin: 'java'
     group = 'com.awspaas.user.apps.tools'
-    version = '0.1.0-rc.1'
+    version = project.name == 'aws7' ? '0.1.0-rc.2' : '0.1.0-rc.1'
     def level = project.name == 'aws63' ? 8 : 17
     def key = project.name.toUpperCase() + '_LIB'
     def libs = providers.environmentVariable(key).orElse("${projectDir}/sdk")

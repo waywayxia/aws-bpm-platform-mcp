@@ -156,7 +156,7 @@ public final class McpExecutionService {
     }
 
     static boolean transientDiagnostic(String action,boolean readOnly) {
-        return readOnly && java.util.Set.of("diagnostic.log.files","diagnostic.log.tail","diagnostic.thread.snapshot","diagnostic.transaction.snapshot","diagnostic.process.snapshot","diagnostic.txguard.rules","diagnostic.txguard.errors").contains(action);
+        return readOnly && java.util.Set.of("form.runtime.get","form.grid.list","dw.query","diagnostic.log.files","diagnostic.log.tail","diagnostic.thread.snapshot","diagnostic.transaction.snapshot","diagnostic.process.snapshot","diagnostic.txguard.rules","diagnostic.txguard.errors").contains(action);
     }
 
     private static String errorCode(RuntimeException exception) {

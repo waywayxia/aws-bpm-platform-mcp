@@ -1,7 +1,7 @@
 """Read-only local stdio bridge using only the verified installer instance's Keychain item."""
 import asyncio
 import logging
-from first_install_7 import LOCAL, item_for, package, require, target, verify_files
+from first_install_7 import LOCAL, item_for, package, require, target, select_build, verify_files
 from aws_dynamic_mcp.profiles import ConsoleAdminGateway, GatewaySettings
 from aws_dynamic_mcp.server import DynamicMcpServer, ServerSettings
 
@@ -23,6 +23,7 @@ class InstanceInspect(ConsoleAdminGateway):
 
 async def main():
     instance = target()
+    select_build(instance[0])
     verify_files(instance[0], package())
     gateway = InstanceInspect(instance)
     await DynamicMcpServer(gateway, ServerSettings(transport='stdio')).run_stdio()

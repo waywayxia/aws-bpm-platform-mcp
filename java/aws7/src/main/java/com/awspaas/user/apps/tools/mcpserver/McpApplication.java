@@ -5,6 +5,7 @@ import com.awspaas.user.apps.tools.mcpserver.handler.AppLifecycleHandler;
 import com.awspaas.user.apps.tools.mcpserver.handler.DictionaryHandler;
 import com.awspaas.user.apps.tools.mcpserver.handler.CheckStartPermissionHandler;
 import com.awspaas.user.apps.tools.mcpserver.handler.CompleteTaskHandler;
+import com.awspaas.user.apps.tools.mcpserver.handler.BusinessRuntimeHandler;
 import com.awspaas.user.apps.tools.mcpserver.handler.RecallHandler;
 import com.awspaas.user.apps.tools.mcpserver.handler.GetProcessStatusHandler;
 import com.awspaas.user.apps.tools.mcpserver.handler.GrantStartPermissionHandler;
@@ -70,6 +71,12 @@ public final class McpApplication {
             new GrantStartPermissionHandler(),
             new StartProcessHandler(),
             new CompleteTaskHandler(),
+            new BusinessRuntimeHandler("form.runtime.get"),
+            new BusinessRuntimeHandler("form.runtime.save"),
+            new BusinessRuntimeHandler("form.grid.list"),
+            new BusinessRuntimeHandler("form.grid.save"),
+            new BusinessRuntimeHandler("form.grid.remove"),
+            new BusinessRuntimeHandler("dw.query"),
             new TaskClaimHandler(),
             new TaskCollaborateHandler(),
             new RecallHandler(RecallHandler.UNDO),

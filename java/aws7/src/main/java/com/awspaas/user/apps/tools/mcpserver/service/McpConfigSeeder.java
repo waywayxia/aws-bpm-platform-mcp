@@ -533,6 +533,7 @@ public final class McpConfigSeeder {
         seeds.addAll(DictionaryToolSeeds.seeds());
         seeds.addAll(OrgToolSeeds.seeds());
         seeds.addAll(DiagnosticToolSeeds.seeds());
+        seeds.addAll(BusinessToolSeeds.seeds());
         seeds.add(new ToolSeed(
                 "org.bootstrap", "org_bootstrap", 80, false, false,
                 "创建测试用组织架构：公司→部门→角色→用户。deptLeader 等参与者路由依赖组织数据，"
@@ -559,7 +560,7 @@ public final class McpConfigSeeder {
             String description,
             String inputSchema,
             String outputSchema) {
-        boolean destructive(){return Set.of("task.claim","task.collaborate").contains(actionCode) || actionCode.startsWith("app.") && !Set.of("app.get","app.create","app.plugin_listener.get").contains(actionCode);}
+        boolean destructive(){return Set.of("task.claim","task.collaborate","form.grid.remove").contains(actionCode) || actionCode.startsWith("app.") && !Set.of("app.get","app.create","app.plugin_listener.get").contains(actionCode);}
         boolean openWorld(){return Set.of("app.restart","app.distribute","app.install","app.upgrade","app.plugin_listener.set").contains(actionCode);}
     }
 }

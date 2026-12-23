@@ -14,6 +14,7 @@ ADMIN_ENV = ('AWS_MCP_ADMIN_SID', 'AWS_MCP_ADMIN_SID_URL',
              'AWS_MCP_ADMIN_BASIC_USER', 'AWS_MCP_ADMIN_BASIC_PASSWORD',
              'AWS_MCP_ADMIN_USER', 'AWS_MCP_ADMIN_PASSWORD', 'AWS_MCP_ADMIN_KEYCHAIN')
 BUSINESS = frozenset({
+    'form.runtime.get', 'form.runtime.save', 'form.grid.list', 'form.grid.save', 'form.grid.remove', 'dw.query',
     'process.start.check', 'instance.start', 'process.status.get', 'process.revoke',
     'task.list.mine', 'task.complete', 'task.claim', 'task.undo', 'task.collaborate',
 })
@@ -62,7 +63,8 @@ class ProfileGateway(AwsGatewayClient):
             if not (discovery or execute or preview or command in GUARD_READ or (command == self._write_cmd and (apply or seed))):
                 raise AwsGatewayError('当前通道未开放该操作', error_code='PROFILE_FORBIDDEN')
         readonly = discovery or preview or command in GUARD_READ or (execute and params.get('actionCode') in DIAGNOSTICS | {
-            'app.get', 'app.plugin_listener.get', 'process.start.check', 'process.status.get', 'task.list.mine'
+            'app.get', 'app.plugin_listener.get', 'process.start.check', 'process.status.get', 'task.list.mine',
+            'form.runtime.get', 'form.grid.list', 'dw.query'
         })
         sid = await self._get_sid()
         for attempt in range(2):

@@ -18,6 +18,17 @@ public final class Dw7DesignService {
     private final PlatformCmdClient platform=new PlatformCmdClient();
     static final String COMMON="com.actionsoft.bpms.dw.design.dataview.CommonDataView|普通视图";
     static final Set<String> UPDATES=Set.of("columns","sort","rangeField","pageSize","sumFields");
+    static Map<String,String> designerParams(JSONObject spec,String group,boolean process) {
+        Map<String,String> params=new LinkedHashMap<>();
+        params.put("appId",spec.getString("appId"));
+        params.put("processGroupId",group);
+        params.put("processGroupName",spec.getString("windowTitle"));
+        params.put("title",spec.getString("windowTitle"));
+        params.put("categoryName",spec.getString("categoryName"));
+        params.put("isCreate","true");
+        if(!process)params.put("mutualType","table");
+        return params;
+    }
     static int newWindowType(boolean process){return process?0:1;}
     static boolean supportedWindowType(int type){return type==0||type==1||type==2;}
     static class Write {String groupId="",viewId="",entityModelId="";boolean started;}
@@ -91,14 +102,20 @@ public final class Dw7DesignService {
                 requireReportEntity(app,write.groupId);
             }
             DWModel existing=DWCache.getInstance().getModel(app,write.groupId);
-            if(existing==null) {
+            boolean freshWindow=existing==null;
+            if(process && spec.getBooleanValue("existingWindow") == freshWindow)
+                throw new McpServiceException("STALE_BASELINE","流程窗口已变化，请重新规划");
+            if(freshWindow) {
                 write.started=true;
-                if(process)platform.callPage(user.getSessionId(),"CONSOLE_M_DW_DESIGN_PAGE",Map.of("appId",app,"processGroupId",write.groupId,"processGroupName",spec.getString("windowTitle"),"title",spec.getString("windowTitle"),"categoryName",spec.getString("categoryName"),"dwType","0","dtt","-1"));
-                else platform.callPage(user.getSessionId(),"CONSOLE_M_DW_DESIGNER_CONFIG_OPEN",Map.of("appId",app,"processGroupId",write.groupId,"title",spec.getString("windowTitle"),"categoryName",spec.getString("categoryName"),"isCreate","true","mutualType","table"));
+                // Both dwType 0 (process group) and 1 (form entity) use the 7.1 designer.
+                String page=platform.callPage(user.getSessionId(),"CONSOLE_M_DW_DESIGNER_CONFIG_OPEN",
+                        designerParams(spec,write.groupId,process));
+                if(page==null || !page.contains("designer-plus") || page.contains("AWS JQuery兼容模式"))
+                    throw new McpServiceException("DW_DESIGNER_UNAVAILABLE","新版视图设计器未就绪，请先核对窗口，勿重复创建");
                 existing=DWCache.getInstance().getModel(app,write.groupId);
             }
             config=existing==null?template("dw7-window-template.json"):(JSONObject)JSON.toJSON(existing);
-            if(!process)config.put("dataView",new JSONArray()); // Replace only this fresh scaffold's default view.
+            if(freshWindow || !process)config.put("dataView",new JSONArray()); // Replace only this fresh scaffold's default view.
             config.put("id",write.groupId);config.put("processGroupId",write.groupId);config.put("processGroupName",spec.getString("windowTitle"));config.put("appId",app);config.put("categoryName",spec.getString("categoryName"));config.put("dwType",newWindowType(process));
             config.put("title",new JSONObject(Map.of("id",id(),"label",spec.getString("windowTitle"),"extendcode","","event","")));
             view=template("dw7-view-template.json");assignIds(view);write.viewId=id();view.put("id",write.viewId);view.put("label",spec.getString("title"));view.put("processGroupId",write.groupId);view.put("dwReportType",process?0:1);

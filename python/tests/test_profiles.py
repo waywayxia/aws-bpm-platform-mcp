@@ -8,6 +8,13 @@ from aws_dynamic_mcp.profiles import ProfileGateway, BUSINESS, APPLICATIONS
 
 
 class ProfileTests(unittest.IsolatedAsyncioTestCase):
+    def test_runtime_tools_only_in_business(self):
+        from aws_dynamic_mcp.profiles import INSPECT, DIAGNOSTICS
+        runtime = {'form.runtime.get', 'form.runtime.save', 'form.grid.list',
+                   'form.grid.save', 'form.grid.remove', 'dw.query'}
+        self.assertTrue(runtime <= BUSINESS)
+        self.assertFalse(runtime & (INSPECT | APPLICATIONS | DIAGNOSTICS))
+
     async def test_discovery_and_direct_calls(self):
         self.assertFalse(BUSINESS & APPLICATIONS)
         for profile, visible, blocked in [('business','task.complete','app.get'), ('app-admin','app.get','task.complete')]:
