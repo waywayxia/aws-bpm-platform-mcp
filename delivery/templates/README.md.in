@@ -2,6 +2,6 @@
 
 这是 7.1GA 单节点测试工程。先检查 `delivery.json` 的应用、业务模型、两位独立账号别名与验收条件。Java 事件在 `event` 包，`controller`、`job`、`atform`、`service` 与它平级，Plugins 可放根包。工程使用独立 Gradle settings，不修改其他工程。
 
-从运行包根目录使用 `python/.venv/bin/python -E -s python/examples/delivery_7.py`，按 `create → models → build → deploy → grant → exercise → verify` 执行。指定 `--project`，提交变更的步骤还需 `--app @APP@ --apply`。`grant` 必须指定安全组。`build` 自动生成 `delivery.properties`，只写模型 ID 与办理人 UID，不打包口令。不要提交 `.delivery`、本机配置或构建产物。详见运行包 `docs/delivery-7.md`。
+从运行包根目录使用 `python/.venv/bin/python -E -s python/examples/delivery_7.py`，按 `create → models → build → deploy → grant → exercise → verify` 执行。指定 `--project`，提交变更的步骤还需 `--app @APP@ --apply`。`grant` 必须指定安全组。`build` 自动生成 `delivery.properties`，写入模型 ID、办理人 UID 和主子表模板所需的 BO 表名，不打包口令。不要提交 `.delivery`、本机配置或构建产物。详见运行包 `docs/delivery-7.md`。
 
-只读重验用 `python3 verify.py --runtime <运行包根目录>`。如果有未确认步骤，先读平台和 `audit`，禁止重复写入或手动清空记录。默认样例只支持一条单主表双人串行审批及其已办结台账。
+只读重验用 `python3 verify.py --runtime <运行包根目录>`。如果有未确认步骤，先读平台和 `audit`，禁止重复写入或手动清空记录。每个测试工程验收一张双人审批单。主子表模板的 acceptance.lines 可调整项目和金额，合计须等于 amount。办结后复验读取节点校验时记录的行数与合计。

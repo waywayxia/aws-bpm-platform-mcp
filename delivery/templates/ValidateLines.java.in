@@ -1,0 +1,44 @@
+package @APP@.event;
+
+import com.actionsoft.bpms.bpmn.engine.listener.InterruptListener;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import com.actionsoft.exception.BPMNError;
+import com.actionsoft.sdk.local.SDK;
+import java.math.BigDecimal;
+import java.util.Properties;
+
+/** Check the persisted rows of this instance at both user tasks. */
+public final class ValidateLines extends InterruptListener {
+    private static BigDecimal amount(String raw) {
+        try {
+            var value = new BigDecimal(raw == null ? "" : raw).setScale(2);
+            if (value.signum() > 0) return value;
+        } catch (NumberFormatException | ArithmeticException ignored) { }
+        throw new BPMNError("INVALID_AMOUNT", "金额必须为正数，最多两位小数");
+    }
+
+    @Override public boolean execute(ProcessExecutionContext context) {
+        var config = new Properties();
+        try (var in = ValidateLines.class.getResourceAsStream("/delivery.properties")) {
+            config.load(in);
+        } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
+        var instance = context.getProcessInstance();
+        if (!instance.getProcessDefId().equals(config.getProperty("process.id")))
+            throw new IllegalStateException("Process binding mismatch");
+        var api = SDK.getBOAPI();
+        var main = api.getByProcess(config.getProperty("bo.name"), instance.getId());
+        var rows = api.query(config.getProperty("line.name")).bindId(instance.getId()).listPage(0, 101);
+        if (main == null || rows.isEmpty() || rows.size() > 100)
+            throw new BPMNError("INVALID_ROWS", "请保存主表及 1 至 100 行明细");
+        var sum = BigDecimal.ZERO;
+        for (var row : rows) {
+            var item = row.getString("ITEM_NAME");
+            if (item == null || item.isBlank()) throw new BPMNError("INVALID_ITEM", "请填写明细项目");
+            sum = sum.add(amount(row.getString("COST")));
+        }
+        if (sum.compareTo(amount(main.getString("AMOUNT"))) != 0)
+            throw new BPMNError("TOTAL_MISMATCH", "主表金额与明细合计不一致");
+        context.setVariable("DELIVERY_LINES", rows.size() + "|" + sum.toPlainString());
+        return true;
+    }
+}

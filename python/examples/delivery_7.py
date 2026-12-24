@@ -21,7 +21,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from jsonschema import validate
 import first_install_7 as f
 from app_lifecycle import prepare_upload
-from aws_dynamic_mcp.aws_gateway import AwsGatewayClient, GatewaySettings
+from aws_dynamic_mcp.aws_gateway import AwsGatewayClient, AwsGatewayError, GatewaySettings
 from inspect_installed_7 import InstanceInspect
 from instance_7 import Ordinary, guard
 from route_7 import DEFAULT, unique
@@ -61,14 +61,18 @@ def valid_app(app):
     return app
 
 
-def example(app, title):
+TEMPLATES = {"simple": "单表双人审批", "master-detail": "主子表双人审批，逐行校验金额"}
+
+
+def example(app, title, template="simple"):
+    check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
     fields = [
         dict(name="DOC_NO", title="单号", type="TEXT"),
         dict(name="AMOUNT", title="金额", type="NUMBER", length="18,2"),
     ]
     base = dict(appId=app, categoryName=title)
-    return dict(
+    spec = dict(
         appId=app,
         name=title,
         actors={"submitter": "submitter", "reviewer": "reviewer"},
@@ -116,30 +120,57 @@ def example(app, title):
             process="process",
             form="form",
             view="ledger",
-            number="TEST-001",
+            number=f"TEST-{name}-001",
             amount="123.45",
             comments=["核对金额，提交申请", "复核金额一致，同意"],
         ),
     )
 
+    if template == "master-detail":
+        detail = [
+            dict(name="ITEM_NAME", title="项目", type="TEXT"),
+            dict(name="COST", title="金额", type="NUMBER", length="18,2"),
+        ]
+        models = spec["models"]
+        line = dict(type="BO", content=dict(**base, title=title + "明细", name=name + "L", fields=detail))
+        spec["models"] = {"bo": models.pop("bo"), "line": line, **models}
+        models["form"]["content"]["grids"] = [
+            dict(boModelId="${line.id}", title=title + "明细", fields=detail)
+        ]
+        tasks = models["process"]["content"]["tasks"]
+        tasks[0]["formPermissions"]["grids"] = [dict(boName="${line.name}", add=True, remove=True)]
+        for task in tasks:
+            task.setdefault("executionListeners", []).insert(
+                0, dict(event="TASK_BEFORE_COMPLETE", clazz=app + ".event.ValidateLines")
+            )
+        spec["acceptance"]["lines"] = [
+            dict(ITEM_NAME="交通费", COST="80.00"),
+            dict(ITEM_NAME="材料费", COST="43.45"),
+        ]
+    return spec
 
-def initialize(folder, app, title):
+
+def initialize(folder, app, title, template="simple"):
     valid_app(app)
     check(title and 0 < len(title.strip()) <= 30 and title.isprintable(), "INVALID_TITLE")
+    spec = example(app, title, template)
     folder.mkdir(parents=True, exist_ok=False)
-    store(folder / "delivery.json", example(app, title))
+    store(folder / "delivery.json", spec)
     templates = f.ROOT / "delivery/templates"
     java = folder / "src/main/java" / app.replace(".", "/")
     for name in ("event", "controller", "job", "atform", "service"):
         (java / name).mkdir(parents=True)
-    for filename, output in [
+    files = [
         ("build.gradle.in", "build.gradle"),
         ("settings.gradle.in", "settings.gradle"),
         ("SubmissionEvent.java.in", java / "event" / f"{EVENT}.java"),
         ("verify.py.in", "verify.py"),
         ("README.md.in", "README.md"),
         ("ignore.in", ".gitignore"),
-    ]:
+    ]
+    if template == "master-detail":
+        files.append(("ValidateLines.java.in", java / "event/ValidateLines.java"))
+    for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")
     return {"status": "CREATED_LOCAL", "appId": app}
@@ -260,6 +291,73 @@ def live_events(proc):
     for node in proc["nodes"]:
         result.update((node["title"], i["event"], i["clazz"]) for i in node["events"])
     return result
+
+
+def fixture_lines(case):
+    lines = case.get("lines")
+    check(isinstance(lines, list) and 1 <= len(lines) <= 20, "INVALID_LINES")
+    rows = []
+    for line in lines:
+        check(isinstance(line, dict) and set(line) == {"ITEM_NAME", "COST"}, "INVALID_LINE")
+        name, cost = line["ITEM_NAME"], line["COST"]
+        check(
+            isinstance(name, str)
+            and name == name.strip()
+            and 0 < len(name) <= 50
+            and name.isprintable()
+            and isinstance(cost, str)
+            and re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,2})?", cost)
+            and Decimal(cost) > 0,
+            "INVALID_LINE",
+        )
+        rows.append((name, Decimal(cost)))
+    check(sum(v for _, v in rows) == Decimal(case["amount"]), "LINE_TOTAL_MISMATCH")
+    return sorted(rows)
+
+
+async def grid_check(call, args, expected, readonly):
+    grid = await call("form.grid.list", **args)
+    check(
+        grid["canAdd"] == grid["canRemove"] == (not readonly)
+        and all(grid["editable"].get(k) == (not readonly) for k in ("ITEM_NAME", "COST")),
+        "GRID_ACCESS_MISMATCH",
+    )
+    rows = grid["items"]
+    check(
+        grid["total"] == len(rows) == len(expected)
+        and all(r["editable"] == r["removable"] == (not readonly) for r in rows),
+        "GRID_ROWS_MISMATCH",
+    )
+    actual = sorted((r["values"]["ITEM_NAME"], Decimal(str(r["values"]["COST"]))) for r in rows)
+    check(actual == expected, "GRID_VALUES_MISMATCH")
+
+
+async def fill_grid(call, args, lines):
+    await grid_check(call, args, [], False)
+    temp = await call("form.grid.save", **args, values=dict(ITEM_NAME="验收临时行", COST=1))
+    check(temp["created"] and temp["saved"], "TEMP_ROW_NOT_CREATED")
+    row = dict(**args, rowId=temp["rowId"], revision=temp["revision"])
+    changed = await call("form.grid.save", **row, values=dict(COST=2))
+    check(
+        changed["saved"] and changed["rowId"] == row["rowId"] and changed["revision"] != row["revision"],
+        "TEMP_ROW_NOT_UPDATED",
+    )
+    try:
+        await call("form.grid.save", **row, values=dict(COST=3))
+    except AwsGatewayError as exc:
+        if exc.error_code != "STALE_REVISION":
+            raise
+    else:
+        raise f.Stop("STALE_WRITE_ACCEPTED")
+    await grid_check(call, args, [("验收临时行", Decimal(2))], False)
+    row["revision"] = changed["revision"]
+    removed = await call("form.grid.remove", **row, confirm="REMOVE_ROW")
+    check(removed["removed"] and removed["rowId"] == row["rowId"], "TEMP_ROW_NOT_REMOVED")
+    await grid_check(call, args, [], False)
+    for name, cost in lines:
+        result = await call("form.grid.save", **args, values=dict(ITEM_NAME=name, COST=float(cost)))
+        check(result["created"] and result["saved"], "LINE_NOT_CREATED")
+    await grid_check(call, args, lines, False)
 
 
 class Project:
@@ -464,26 +562,28 @@ class Project:
             status="CHECKED", models={k: len(v) for k, v in live.items()}, pending=self.state.get("pending")
         )
 
+    def java_bindings(self):
+        values = self.bindings()
+        keys = {k for k in values if k.endswith((".id", ".uid"))}
+        if "line" in self.spec["models"]:
+            for key in ("bo.name", "line.name"):
+                check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get(key, "")), "BAD_TABLE_BINDING")
+                keys.add(key)
+        return {k: values[k] for k in keys}
+
     def build(self, gradle):
         check(self.state.get("baseline"), "RUN_MODELS_FIRST")
         check(
             set(self.state["models"]) == set(self.spec["models"]) and self.state["models"],
             "INCOMPLETE_BINDINGS",
         )
-        values = self.bindings()
+        values = self.java_bindings()
         check(
-            all(
-                re.fullmatch(r"[A-Za-z0-9_.-]{1,180}", v)
-                for k, v in values.items()
-                if k.endswith((".id", ".uid"))
-            ),
-            "BAD_BINDING",
+            all(re.fullmatch(r"[A-Za-z0-9_.-]{1,180}", v) for k, v in values.items()), "BAD_BINDING",
         )
         config = self.folder / "src/main/resources/delivery.properties"
         config.parent.mkdir(parents=True, exist_ok=True)
-        content = "".join(
-            k + "=" + v + "\n" for k, v in sorted(values.items()) if k.endswith((".id", ".uid"))
-        )
+        content = "".join(k + "=" + v + "\n" for k, v in sorted(values.items()))
         config.write_text(content, encoding="ascii")
         env = {
             "PATH": os.environ.get("PATH", ""),
@@ -518,8 +618,7 @@ class Project:
                 line.split("=", 1) for line in z.read("delivery.properties").decode("ascii").splitlines()
             )
             check(
-                pairs == {k: v for k, v in self.bindings().items() if k.endswith((".uid", ".id"))},
-                "STALE_BINDINGS",
+                pairs == self.java_bindings(), "STALE_BINDINGS",
             )
         check(self.install.is_dir() and self.install.resolve() == self.install, "WRONG_INSTALL_DIR")
         assets = {}
@@ -613,7 +712,9 @@ class Project:
 
     async def grant(self, call, client, category, name):
         check(self.state.get("deployed") and name and category, "EXPLICIT_GROUP_REQUIRED")
-        check(self.state["models"][self.spec["acceptance"]["process"]]["type"]=="PROCESS", "WRONG_PROCESS")
+        check(
+            self.state["models"][self.spec["acceptance"]["process"]]["type"] == "PROCESS", "WRONG_PROCESS"
+        )
         gid = require_one((await groups(client, category))["groups"], "name", name)
         pid = self.state["models"][self.spec["acceptance"]["process"]]["id"]
         if self.state.get("grant"):
@@ -635,6 +736,8 @@ class Project:
         )
         case = self.spec["acceptance"]
         models = self.state["models"]
+        check(("line" in models) == ("lines" in case), "MISSING_DETAIL_CONFIG")
+        lines = fixture_lines(case) if "line" in models else []
         pid = models[case["process"]]["id"]
         fid = models[case["form"]]["id"]
         view = models[case["view"]]["id"]
@@ -698,7 +801,10 @@ class Project:
 
             async def state():
                 return await sub(
-                    "process.status.get", processInstanceId=iid, includeComments=True, variableNames=[MARK]
+                    "process.status.get",
+                    processInstanceId=iid,
+                    includeComments=True,
+                    variableNames=[MARK, "DELIVERY_LINES"] if lines else [MARK],
                 )
 
             async def inbox(c):
@@ -746,6 +852,21 @@ class Project:
                     and Decimal(str(form["values"]["AMOUNT"])) == amount,
                     "VALUES_MISMATCH",
                 )
+                if lines:
+                    bo = models["line"]["name"]
+                    check(form["grids"] == [bo], "WRONG_GRID")
+                    args = dict(taskInstanceId=tid, boName=bo)
+                    if not index and not self.state.get("linesSaved"):
+                        self.begin("detail.exercise")
+                        await fill_grid(c, args, lines)
+                        self.finish(linesSaved=True)
+                    else:
+                        await grid_check(c, args, lines, bool(index))
+                    if index:
+                        check(
+                            st["variables"].get("DELIVERY_LINES") == f"{len(lines)}|{amount:.2f}",
+                            "SUBMISSION_TOTAL_MISMATCH",
+                        )
                 if index:
                     check(
                         st["variables"].get(MARK) == iid and not any(form["editable"].values()),
@@ -794,12 +915,21 @@ class Project:
                 and all(Decimal(str(report["totals"]["AMOUNT"][k])) == amount for k in ["sum", "total"]),
                 "LEDGER_MISMATCH",
             )
-            return dict(status="VERIFIED", comments=2, pending=0, event=True, amount=str(amount), rows=1)
+            report = dict(status="VERIFIED", comments=2, pending=0, event=True, amount=str(amount), rows=1)
+            if lines:
+                check(
+                    final["variables"].get("DELIVERY_LINES") == f"{len(lines)}|{amount:.2f}",
+                    "FINAL_TOTAL_MISMATCH",
+                )
+                report["validatedLines"] = len(lines)
+            return report
 
 
 async def execute(args):
+    if args.action == "templates":
+        return TEMPLATES
     if args.action == "init":
-        return initialize(args.project, args.app, args.name)
+        return initialize(args.project, args.app, args.name, args.template)
     instance = f.target()
     f.select_build(instance[0])
     f.verify_files(instance[0], f.package())
@@ -824,7 +954,7 @@ async def execute(args):
         if args.action != "audit":
             check(not project.state.get("pending"), "READ_BACK_BEFORE_RETRY")
         if args.action == "build":
-            async with connection(instance, "model") as (reader,_):
+            async with connection(instance, "model") as (reader, _):
                 await project.audit(reader)
             return project.build(args.gradle)
         if args.action in ("exercise", "verify"):
@@ -855,6 +985,7 @@ def main():
     parser.add_argument(
         "action",
         choices=[
+            "templates",
             "init",
             "groups",
             "inspect",
@@ -871,6 +1002,7 @@ def main():
     parser.add_argument("--project", type=Path, default=Path.cwd())
     parser.add_argument("--app")
     parser.add_argument("--name")
+    parser.add_argument("--template", choices=TEMPLATES, default="simple")
     parser.add_argument("--team")
     parser.add_argument("--category", default="用户")
     parser.add_argument("--group")
