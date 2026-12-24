@@ -28,7 +28,7 @@ from route_7 import DEFAULT, unique
 from instance_7 import service
 
 TYPES = ("BO", "FORM", "PROCESS", "DW")
-WRITES = {"create", "models", "deploy", "grant", "exercise"}
+WRITES = {"hierarchy", "create", "models", "deploy", "grant", "exercise"}
 EVENT = "SubmissionEvent"
 MARK = "DELIVERY_RECEIPT"
 
@@ -62,6 +62,7 @@ def valid_app(app):
 
 
 TEMPLATES = {
+    "department-leader": "三级组织主管路由与规则复核",
     "dynamic-purchase": "采购人员字段派单和角色认领",
     "amount-tiers": "采购金额分级审批",
     "simple": "单表双人审批",
@@ -69,7 +70,15 @@ TEMPLATES = {
 }
 
 
-def example(app, title, template="simple", limits=None):
+LEADER_RESULTS = "buyer|regional|head|none|regional|buyer|buyer|buyer regional head"
+
+
+def example(app, title, template="simple", limits=None, leader_policy=None):
+    check(
+        leader_policy is None
+        or (template == "department-leader" and leader_policy in ("local", "parent", "nearest")),
+        "INVALID_LEADER_POLICY",
+    )
     check(limits is None or template in ("amount-tiers", "dynamic-purchase"), "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
@@ -216,13 +225,45 @@ def example(app, title, template="simple", limits=None):
         for i, row in enumerate(cases):
             row["starter"] = "reviewer" if i in (0, 2) else "submitter"
         spec["dynamicPurchase"] = True
+    if leader_policy:
+        spec["leaderPolicy"] = leader_policy
+        field = dict(name="APPROVER", title="主管（由系统计算）", type="TEXT", length="128")
+        spec["models"]["bo"]["content"]["fields"] = fields + [field]
+        spec["models"]["form"]["content"]["fields"] = fields + [
+            dict(field, addressPicker=dict(type="user"))
+        ]
+        tasks = spec["models"]["process"]["content"]["tasks"]
+        tasks[1]["route"] = dict(type="formUser", field="APPROVER")
+        tasks[1]["title"] = {"local": "本部门主管", "parent": "直属上级部门主管", "nearest": "逐级主管"}[leader_policy]
+        for task in tasks:
+            task.setdefault("executionListeners", []).insert(
+                0, dict(event="TASK_BEFORE_COMPLETE", clazz=app + ".event.AssignLeader")
+            )
+    elif template == "department-leader":
+        spec["leaderLab"] = True
+        spec["models"]["leader"] = dict(
+            type="PROCESS",
+            content=dict(
+                **base,
+                title=title + "本部门主管审批",
+                formId="${form.id}",
+                tasks=[
+                    dict(title="申请", route=dict(type="creator"), formPermissions=dict(readonly=False)),
+                    dict(title="本部门主管", route=dict(type="deptLeader"), formPermissions=dict(readonly=True)),
+                ],
+            ),
+        )
+        spec["models"]["process"]["content"]["tasks"][0]["executionListeners"].insert(
+            0, dict(event="TASK_BEFORE_COMPLETE", clazz=app + ".event.CheckLeaders")
+        )
+        spec["acceptance"]["comments"] = ["提交主管规则核验", "核对主管解析结果，同意"]
     return spec
 
 
-def initialize(folder, app, title, template="simple", limits=None):
+def initialize(folder, app, title, template="simple", limits=None, leader_policy=None):
     valid_app(app)
     check(title and 0 < len(title.strip()) <= 30 and title.isprintable(), "INVALID_TITLE")
-    spec = example(app, title, template, limits)
+    spec = example(app, title, template, limits, leader_policy)
     folder.mkdir(parents=True, exist_ok=False)
     store(folder / "delivery.json", spec)
     templates = f.ROOT / "delivery/templates"
@@ -241,6 +282,10 @@ def initialize(folder, app, title, template="simple", limits=None):
         files.append(("ValidateLines.java.in", java / "event/ValidateLines.java"))
     if template == "dynamic-purchase":
         files.append(("RoutePurchase.java.in", java / "event/RoutePurchase.java"))
+    if leader_policy:
+        files.append(("AssignLeader.java.in", java / "event/AssignLeader.java"))
+    elif template == "department-leader":
+        files.append(("CheckLeaders.java.in", java / "event/CheckLeaders.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")
@@ -318,6 +363,9 @@ async def connection(instance, role):
                 check(
                     code
                     in (
+                        "org.bootstrap",
+                        "org.user.create",
+                        "org.department.create",
                         "app.get",
                         "app.create",
                         "app.package.upload",
@@ -653,8 +701,89 @@ class Project:
         self.begin("app.create")
         r = await call("app.create", appId=self.app, name=self.spec["name"], developerTeamId=team_id)
         check(r["verified"] and r["active"] and r["created"], "CREATE_UNCONFIRMED")
+        if self.spec.get("leaderPolicy"):
+            self.state["leaderPolicy"] = self.spec["leaderPolicy"]
         self.finish(created=True, build=int(r["buildNo"]))
         return dict(status="CREATED", build=self.state["build"])
+
+    async def hierarchy(self, call):
+        check(self.spec.get("leaderLab") and self.state.get("created"), "EXPECTED_LEADER_PROJECT")
+        if self.state.get("hierarchy"):
+            return dict(status="ALREADY_RECORDED", departments=4, accounts=5)
+        check(not self.state.get("orgSeed"), "CHECK_PARTIAL_ORG")
+        seed = uuid.uuid4().hex[:14]
+        self.state["orgSeed"] = seed
+        self.state["orgParts"] = {}
+        parts = self.state["orgParts"]
+        common = dict(companyName="主管测试" + seed, roleName="演练员" + seed)
+        labels = {
+            k: v + seed for k, v in [("root", "总部"), ("middle", "区域"), ("leaf", "采购组"), ("empty", "无主管组")]
+        }
+        self.begin("org.bootstrap:root")
+        result = await call("org.bootstrap", **common, deptName=labels["root"], users=[])
+        check(
+            result.get("companyId")
+            and result.get("deptId")
+            and result.get("roleId")
+            and not result.get("managers"),
+            "ORG_ROOT_MISMATCH",
+        )
+        parts.update(company=result["companyId"], root=result["deptId"], role=result["roleId"])
+        self.finish()
+        for key, parent in [("middle", "root"), ("leaf", "middle"), ("empty", "middle")]:
+            self.begin("org.department.create:" + key)
+            r = await call(
+                "org.department.create",
+                companyId=parts["company"],
+                deptName=labels[key],
+                parentDeptId=parts[parent],
+            )
+            check(
+                r["created"]
+                and r["parentDeptId"] == parts[parent]
+                and r["companyId"] == parts["company"]
+                and r["deptName"] == labels[key],
+                "ORG_TREE_MISMATCH",
+            )
+            parts[key] = r["deptId"]
+            self.finish()
+        for key, dept, title in [
+            ("head", "root", "总部主管"),
+            ("regional", "middle", "区域主管"),
+            ("buyer", "leaf", "采购主管"),
+            ("staff", "leaf", "采购员"),
+            ("remote", "empty", "分组员工"),
+        ]:
+            uid = "hl" + seed + key
+            self.begin("org.user.create:" + key)
+            u = await call("org.user.create", uid=uid, name=title, deptId=parts[dept], roleId=parts["role"])
+            check(
+                u["created"]
+                and u["uid"] == uid
+                and u["deptId"] == parts[dept]
+                and u["roleId"] == parts["role"],
+                "ORG_USER_MISMATCH",
+            )
+            parts[key] = uid
+            self.finish()
+            if key in ("head", "regional", "buyer"):
+                self.begin("org.bootstrap:manager:" + key)
+                r = await call(
+                    "org.bootstrap",
+                    **common,
+                    deptName=labels[dept],
+                    users=[dict(uid=uid, name=title, manager=True)],
+                )
+                check(
+                    r["companyId"] == parts["company"]
+                    and r["deptId"] == parts[dept]
+                    and r["roleId"] == parts["role"]
+                    and r.get("managers") == [uid],
+                    "ORG_MANAGER_MISMATCH",
+                )
+                self.finish()
+        self.finish(hierarchy=True)
+        return dict(status="ORG_CREATED", departments=4, accounts=5, managers=3)
 
     async def models(self, call):
         check(self.state.get("created"), "CREATE_PROJECT_APP_FIRST")
@@ -765,6 +894,7 @@ class Project:
         return checksums
 
     async def audit(self, call, *, record_only=False):
+        check(self.state.get("leaderPolicy") == self.spec.get("leaderPolicy"), "LEADER_POLICY_CHANGED")
         live = await inventory(call, self.app)
         if not self.state.get("pending"):
             for kind in TYPES:
@@ -805,7 +935,32 @@ class Project:
 
     def java_bindings(self):
         values = self.bindings()
+        if self.spec.get("leaderLab"):
+            check(self.state.get("hierarchy"), "PREPARE_HIERARCHY_FIRST")
+            for key in (
+                "company",
+                "root",
+                "middle",
+                "leaf",
+                "empty",
+                "role",
+                "head",
+                "regional",
+                "buyer",
+                "staff",
+                "remote",
+            ):
+                values[key + ".id"] = self.state["orgParts"][key]
         keys = {k for k in values if k.endswith((".id", ".uid"))}
+        if self.spec.get("leaderPolicy"):
+            policy = self.spec["leaderPolicy"]
+            check(
+                policy in ("local", "parent", "nearest")
+                and re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("bo.name", "")),
+                "INVALID_LEADER_POLICY",
+            )
+            values["leader.policy"] = policy
+            keys.update(["bo.name", "leader.policy"])
         if "line" in self.spec["models"]:
             for key in ("bo.name", "line.name"):
                 check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get(key, "")), "BAD_TABLE_BINDING")
@@ -1001,6 +1156,17 @@ class Project:
                 == graph["processGroupId"],
                 "WRONG_VIEW",
             )
+            if self.spec.get("leaderLab"):
+                other = await m("process.describe", processDefId=models["leader"]["id"])
+                check(
+                    [n["route"]["type"] for n in other["nodes"] if n["type"] == "userTask"]
+                    == ["creator", "deptLeader"],
+                    "NATIVE_LEADER_MISMATCH",
+                )
+            if self.spec.get("leaderPolicy"):
+                check_dynamic_routes(
+                    self.spec["models"]["process"]["content"], human, models["bo"]["name"], None
+                )
         cases = fixtures(case, "line" in models, human)
         if dynamic:
             check(batch and all(row.get("starter") in actors for row in cases), "INVALID_STARTER")
@@ -1070,6 +1236,10 @@ class Project:
                             if dynamic
                             else [MARK, "DELIVERY_LINES"]
                             if lines
+                            else [MARK, "LEADER_CHECKS"]
+                            if self.spec.get("leaderLab")
+                            else [MARK, "DELIVERY_ASSIGNED"]
+                            if self.spec.get("leaderPolicy")
                             else [MARK]
                         ),
                     )
@@ -1090,6 +1260,15 @@ class Project:
                     check(write, "TEST_IN_PROGRESS")
                     if st["commentCount"] > index:
                         continue
+                    if index and self.spec.get("leaderLab"):
+                        check(
+                            st["variables"].get("LEADER_CHECKS") == LEADER_RESULTS, "LEADER_RULE_MISMATCH"
+                        )
+                    if index and self.spec.get("leaderPolicy"):
+                        check(
+                            st["variables"].get("DELIVERY_ASSIGNED") == users[reviewer],
+                            "UNEXPECTED_MANAGER",
+                        )
                     if dynamic and index:
                         check(
                             st["variables"].get("DELIVERY_ASSIGNED")
@@ -1218,6 +1397,13 @@ class Project:
                         "FINAL_TOTAL_MISMATCH",
                     )
                     report["validatedLines"] = len(lines)
+                if self.spec.get("leaderLab"):
+                    check(final["variables"].get("LEADER_CHECKS") == LEADER_RESULTS, "LEADER_RULE_MISMATCH")
+                    report.update(leaderChecks=8, nativeTaskVerified=False)
+                if self.spec.get("leaderPolicy"):
+                    check(
+                        final["variables"].get("DELIVERY_ASSIGNED") == users[reviewer], "UNEXPECTED_MANAGER"
+                    )
                 completed[number] = amount
                 if batch:
                     report["route"] = case["route"]
@@ -1249,10 +1435,11 @@ class Project:
 async def execute(args):
     check(args.limits is None or args.action == "init", "LIMITS_ONLY_AT_INIT")
     check(args.claim_role is None or args.action == "create", "CLAIM_ROLE_ONLY_AT_CREATE")
+    check(args.leader_policy is None or args.action == "init", "POLICY_ONLY_AT_INIT")
     if args.action == "templates":
         return TEMPLATES
     if args.action == "init":
-        return initialize(args.project, args.app, args.name, args.template, args.limits)
+        return initialize(args.project, args.app, args.name, args.template, args.limits, args.leader_policy)
     instance = f.target()
     f.select_build(instance[0])
     f.verify_files(instance[0], f.package())
@@ -1293,6 +1480,8 @@ async def execute(args):
                 if args.action == "audit":
                     return report
         async with connection(instance, "admin") as (call, client):
+            if args.action == "hierarchy":
+                return await project.hierarchy(call)
             if args.action == "create":
                 check(
                     not args.claim_role or project.spec.get("dynamicPurchase"),
@@ -1328,6 +1517,7 @@ def main():
             "groups",
             "inspect",
             "create",
+            "hierarchy",
             "models",
             "audit",
             "build",
@@ -1342,6 +1532,7 @@ def main():
     parser.add_argument("--app")
     parser.add_argument("--name")
     parser.add_argument("--limits", type=int, nargs=2, metavar=("LOW", "HIGH"))
+    parser.add_argument("--leader-policy", choices=["local", "parent", "nearest"])
     parser.add_argument("--template", choices=TEMPLATES, default="simple")
     parser.add_argument("--team")
     parser.add_argument("--claim-role")

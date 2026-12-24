@@ -1,0 +1,76 @@
+package @APP@.event;
+
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import com.actionsoft.bpms.bpmn.engine.listener.InterruptListener;
+import com.actionsoft.bpms.bpmn.engine.model.def.UserTaskModel;
+import com.actionsoft.bpms.bpmn.engine.model.run.delegate.ProcessInstance;
+import com.actionsoft.bpms.commons.performer.impl.manager.ProcessCreater;
+import com.actionsoft.exception.BPMNError;
+import com.actionsoft.sdk.local.SDK;
+import com.alibaba.fastjson.JSONObject;
+import java.lang.reflect.Proxy;
+import java.util.*;
+
+/** Resolve isolated test inputs without starting tasks or sessions for the fixture users. */
+public final class CheckLeaders extends InterruptListener {
+    private final Properties config = new Properties();
+    public CheckLeaders() {
+        try (var in = CheckLeaders.class.getResourceAsStream("/delivery.properties")) {
+            config.load(in);
+        } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
+    }
+    private String id(String k) { return config.getProperty(k + ".id"); }
+    private void check(boolean ok,String what) {
+        if (!ok) throw new BPMNError("LEADER_FIXTURE_CHANGED",what);
+    }
+    private void department(String key,String parent,String manager) {
+        var api=SDK.getORGAPI();
+        var dept=api.getDepartmentById(id(key));
+        check(dept!=null && !dept.isClosed() && id("company").equals(dept.getCompanyId())
+            && (parent==null ? Set.of("","0").contains(Objects.toString(dept.getParentDepartmentId(),""))
+                             : id(parent).equals(dept.getParentDepartmentId())),"部门层级不符");
+        var managers=api.getManagersByDepartment(id(key));
+        check(manager==null ? managers.isEmpty() : managers.size()==1 && id(manager).equals(managers.get(0).getUID()),"部门主管不符");
+        if (manager!=null) person(manager,key,true);
+    }
+    private void person(String key,String dept,boolean manager) {
+        var u=SDK.getORGAPI().getUser(id(key));
+        check(u!=null && !u.isClosed() && u.isManager()==manager && id(dept).equals(u.getDepartmentId())
+            && id("role").equals(u.getRoleId()) && Objects.toString(u.getReportTo(),"").isBlank(),"人员关系不符");
+    }
+    private String resolve(String who,int depth,String road,String abort) {
+        var uid=id(who);
+        var dept=SDK.getORGAPI().getUser(uid).getDepartmentId();
+        var input=(ProcessInstance)Proxy.newProxyInstance(ProcessInstance.class.getClassLoader(),
+            new Class<?>[]{ProcessInstance.class},(proxy,method,args)->switch(method.getName()) {
+                case "getCreateUser" -> uid;
+                case "getCreateUserDeptId" -> dept;
+                case "getId" -> "";
+                default -> throw new UnsupportedOperationException(method.getName());
+            });
+        var route=new JSONObject();
+        route.put("routeType",ProcessCreater.class.getName());
+        route.put("routeGroupValue","complexManager");
+        route.put("layer",Integer.toString(depth));route.put("roadType",road);
+        route.put("abort",abort);route.put("isSupportMap",false);
+        var task=new UserTaskModel();task.setRouteTxt(route);
+        String result=new ProcessCreater().getHumanPerformer(null,input,null,task,route);
+        for (String key : List.of("buyer","regional","head","staff","remote")) result=result.replace(id(key),key);
+        check(result.replaceAll("buyer|regional|head|staff|remote|[ ,;]","").isEmpty(),"主管范围不符");
+        return result.isBlank()?"none":result;
+    }
+    @Override public boolean execute(ProcessExecutionContext ctx) {
+        var pi=ctx.getProcessInstance();
+        check(id("process").equals(pi.getProcessDefId()) && config.getProperty("submitter.uid").equals(pi.getCreateUser())
+            && pi.getCreateUser().equals(ctx.getUserContext().getUID()),"仅限本工程测试申报人");
+        department("root",null,"head");department("middle","root","regional");
+        department("leaf","middle","buyer");department("empty","middle",null);
+        person("staff","leaf",false);person("remote","empty",false);
+        ctx.setVariable("LEADER_CHECKS",String.join("|",
+            resolve("staff",1,"down2up","find"),resolve("staff",2,"up2down","find"),
+            resolve("staff",3,"up2down","find"),resolve("remote",1,"down2up","find"),
+            resolve("remote",2,"down2up","find"),resolve("buyer",1,"down2up","find"),
+            resolve("buyer",2,"down2up","find"),resolve("staff",3,"down2up","all")));
+        return true;
+    }
+}

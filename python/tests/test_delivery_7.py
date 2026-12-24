@@ -352,3 +352,79 @@ class DeliveryTests(IsolatedAsyncioTestCase):
         await d.shared_claim(self.project, sub, rev, "i", dict(id="n"), st)
         self.assertNotIn("pending", self.project.state)
         rev.assert_awaited_with("task.claim", operation="claim", taskInstanceId="t")
+
+    def test_leader_template(self):
+        target = self.root / "主管"
+        d.initialize(target, self.app, "采购", "department-leader")
+        spec = d.read(target / "delivery.json")
+        self.assertTrue(list(target.rglob("CheckLeaders.java")))
+        self.assertEqual(spec["models"]["leader"]["content"]["tasks"][1]["route"], dict(type="deptLeader"))
+        self.assertEqual(spec["acceptance"]["process"], "process")
+        self.assertNotIn("orgParts", spec)
+
+    async def test_hierarchy_only_for_created_lab(self):
+        call = AsyncMock()
+        with self.assertRaisesRegex(d.f.Stop, "EXPECTED_LEADER_PROJECT"):
+            await self.project.hierarchy(call)
+        self.project.spec["leaderLab"] = True
+        self.project.state.update(created=True, orgSeed="old")
+        with self.assertRaisesRegex(d.f.Stop, "CHECK_PARTIAL_ORG"):
+            await self.project.hierarchy(call)
+        call.assert_not_awaited()
+
+    async def test_organization_scope(self):
+        p = self.project
+        p.spec["leaderLab"] = True
+        p.state["created"] = True
+
+        async def org(action, **a):
+            if action == "org.bootstrap":
+                user = a["users"][0]["uid"] if a["users"] else None
+                key = next((k for k, v in p.state["orgParts"].items() if v == user), None)
+                dept = {None: "root", "head": "root", "regional": "middle", "buyer": "leaf"}[key]
+                return dict(
+                    companyId="company", deptId=dept, roleId="role", managers=[user] if user else []
+                )
+            if action == "org.department.create":
+                dept = next(k for k in ["middle", "leaf", "empty"] if k not in p.state["orgParts"])
+                return dict(**a, created=True, deptId=dept)
+            return dict(**a, created=True)
+
+        call = AsyncMock(side_effect=org)
+        self.assertEqual((await p.hierarchy(call))["managers"], 3)
+        self.assertEqual((await p.hierarchy(call))["status"], "ALREADY_RECORDED")
+        self.assertEqual(call.await_count, 12)
+        self.assertEqual(len(p.state["orgParts"]), 11)
+
+    async def test_never_promote_reused_user(self):
+        p = self.project
+        p.spec["leaderLab"] = True
+        p.state["created"] = True
+
+        async def org(action, **a):
+            if action == "org.bootstrap":
+                self.assertEqual(a["users"], [])
+                return dict(companyId="company", deptId="root", roleId="role", managers=[])
+            if action == "org.department.create":
+                return dict(**a, created=True, deptId=a["deptName"])
+            return dict(**a, created=False)
+
+        with self.assertRaisesRegex(d.f.Stop, "ORG_USER_MISMATCH"):
+            await p.hierarchy(org)
+        self.assertEqual(p.state["pending"], "org.user.create:head")
+
+    def test_leader_policies_are_separate_from_fixture(self):
+        for policy in ["local", "parent", "nearest"]:
+            target = self.root / policy
+            d.initialize(target, self.app, "审批", "department-leader", leader_policy=policy)
+            spec = d.read(target / "delivery.json")
+            self.assertNotIn("leaderLab", spec)
+            self.assertNotIn("leader", spec["models"])
+            self.assertEqual(
+                spec["models"]["process"]["content"]["tasks"][1]["route"],
+                {"type": "formUser", "field": "APPROVER"},
+            )
+            self.assertTrue(list(target.rglob("AssignLeader.java")))
+            self.assertFalse(list(target.rglob("CheckLeaders.java")))
+        with self.assertRaisesRegex(d.f.Stop, "INVALID_LEADER_POLICY"):
+            d.example(self.app, "审批", "simple", leader_policy="nearest")

@@ -1,0 +1,70 @@
+package @APP@.event;
+
+import com.actionsoft.bpms.bo.engine.BO;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import com.actionsoft.bpms.bpmn.engine.listener.InterruptListener;
+import com.actionsoft.exception.BPMNError;
+import com.actionsoft.sdk.local.SDK;
+import java.util.*;
+
+/** Main department and active primary managers only. Never use a form value as authority. */
+public final class AssignLeader extends InterruptListener {
+    static String choose(String creator, String department, String policy) {
+        if (!Set.of("local", "parent", "nearest").contains(policy))
+            throw new BPMNError("BAD_POLICY", "未配置主管规则");
+        var org = SDK.getORGAPI();
+        var seen = new HashSet<String>();
+        String company = null;
+        for (int level = 0; level < 10; level++) {
+            if (department == null || department.isBlank() || "0".equals(department)) break;
+            var dept = org.getDepartmentById(department);
+            if (!seen.add(department) || dept == null || dept.isClosed() || !dept.isValid()
+                    || (company != null && !company.equals(dept.getCompanyId())))
+                throw new BPMNError("BAD_DEPARTMENT", "部门关系异常");
+            company = dept.getCompanyId();
+            if (level > 0 || !"parent".equals(policy)) {
+                var candidates = new LinkedHashSet<String>();
+                for (var user : org.getManagersByDepartment(department)) {
+                    if (user.isManager() && !user.isClosed() && department.equals(user.getDepartmentId())
+                            && !creator.equalsIgnoreCase(user.getUID())) candidates.add(user.getUID());
+                }
+                if (candidates.size() > 1) throw new BPMNError("MULTIPLE_LEADERS", "请确认唯一主管");
+                if (candidates.size() == 1) return candidates.iterator().next();
+                if (!"nearest".equals(policy)) break;
+            }
+            department = dept.getParentDepartmentId();
+        }
+        throw new BPMNError("NO_LEADER", "范围内无可用的非本人主管");
+    }
+
+    @Override public boolean execute(ProcessExecutionContext context) {
+        var cfg = new Properties();
+        try (var in = AssignLeader.class.getResourceAsStream("/delivery.properties")) {
+            cfg.load(in);
+        } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
+        var instance = context.getProcessInstance();
+        if (!instance.getProcessDefId().equals(cfg.getProperty("process.id")))
+            throw new IllegalStateException("Process binding mismatch");
+        var creator = instance.getCreateUser();
+        var actor = context.getUserContext().getUID();
+        var applicant = SDK.getORGAPI().getUser(creator);
+        if (applicant == null || applicant.isClosed() || !applicant.getDepartmentId().equals(instance.getCreateUserDeptId()))
+            throw new BPMNError("APPLICANT_CHANGED", "请检查发起人的主部门");
+        var leader = choose(creator, instance.getCreateUserDeptId(), cfg.getProperty("leader.policy"));
+        var table = cfg.getProperty("bo.name");
+        var api = SDK.getBOAPI();
+        var row = api.getByProcess(table, instance.getId());
+        if (row == null) throw new BPMNError("NO_MAIN", "请先保存主表");
+        if (SDK.getProcessAPI().getVariable(instance,"DELIVERY_RECEIPT") == null) {
+            if (!creator.equals(actor)) throw new BPMNError("WRONG_CREATOR", "仅允许发起人提交");
+            if (api.update(table,new BO().setId(row.getId()).set("APPROVER",leader)) != 1)
+                throw new BPMNError("SAVE_FAILED", "主管未保存");
+        } else if (!leader.equals(actor)) {
+            throw new BPMNError("LEADER_CHANGED", "请重新核对主管");
+        }
+        if (!leader.equals(api.getByProcess(table,instance.getId()).getString("APPROVER")))
+            throw new BPMNError("LEADER_MISMATCH", "主管回读不一致");
+        context.setVariable("DELIVERY_ASSIGNED",leader);
+        return true;
+    }
+}

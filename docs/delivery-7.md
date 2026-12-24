@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.7 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.8 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
 
 ## 前置条件
 
@@ -91,6 +91,32 @@ delivery7 create --claim-role "$ROLE_ID" --apply
 - 主表 `APPROVER` 为单选人员控件。业务通道的普通字段保存未开放 `AddressUser`。自动验收发起时传 `DELIVERY_PICK`，申报节点的 [RoutePurchase](../delivery/templates/RoutePurchase.java.in) 先校验明细，再按两个已绑定账号、发起人及角色检查目标 UID，写入空白人员字段后回读。已有选人必须与指定对象一致。审核节点复查办理人和保存的人员字段。`DELIVERY_ASSIGNED` 用于复验。此路径验证变量经节点事件写到 BO 后由 `formUser` 读取，未测试浏览器手动选择或平台直接按变量派单。
 - 部门与总经理节点采用 `formUser`，限定实际主表的 `.APPROVER`。财务采用 `claimRole`。自动认领前分别以两个普通账号查 `includeClaimable=true`，要求同一流程实例、同一节点、同一任务和角色。由本单指定审核人认领后，检查申请人的候选任务消失、办理人唯一、任务归属正确，再提交正式意见。只有认领发生时能检查候选列表，办结后 `verify` 只核对已保存的模型、变量、意见、任务历史和台账。`roleNodes` 表示路径上的角色节点次数。
 - 若角色、办理人或候选任务不符，先核实两人的实际组织角色和候选列表。遇到 `pending` 保留现场，按原任务 ID 回查认领状态，不重发或以后台身份代办。角色认领与部门主管、上级部门主管路由是不同机制。
+
+## 三级组织和主管审批
+
+`department-leader` 提供两种初始化方式。在新测试工程中二选一。`hierarchy` 会真实新增组织数据，只有明确需要独立组织试验时才运行。
+
+### 核验平台选人规则
+
+```bash
+delivery7 init --template department-leader --name 主管规则复核
+delivery7 create --apply
+delivery7 hierarchy --apply
+delivery7 models --apply
+# 继续 build、deploy、grant、exercise、verify
+```
+
+`hierarchy` 创建独立测试公司、角色、总部、区域、两个小组和五个普通测试账号。总部、区域及采购组各一名主管，采购组与无主管组各一名员工。先由 `org.user.create` 确认账号为本次新建，才允许 `org.bootstrap` 设置其主管关系。使用随机后缀，不接管既有账号。已记录的组织不会重建。若只完成部分步骤，请保留 `pending` 和 `orgParts` 核对现场，禁止盲目重复创建。新角色不自动获得启动权。应用卸载不会清理组织。
+
+该模式生成两份流程。`leader` 使用原生 `deptLeader`，只查模型，没有启动或办理。`process` 是独立的双人规则复核流程，只有它使用 `grant` 和 `exercise`。普通申报人的 [CheckLeaders](../delivery/templates/CheckLeaders.java.in) 节点事件读取真实组织，向平台 `manager.ProcessCreater` 传入只提供申请人、申请部门、空实例号的内存测试对象。没有使用测试人员会话。`verify` 核对 `LEADER_CHECKS` 快照和复核单的两条意见及台账，不重新执行实时选人。`nativeTaskVerified=false` 表明未验证主管收到和办理待办。
+
+7.1GA 单节点测试中，固定 `isSupportMap=false`，无个人汇报对象。`layer` 按包含当前部门的层数计算。采购员查本层返回采购主管，`up2down` 查两层和三层分别返回区域与总部主管。空组员工查本层无人，`down2up` 查两层找到区域主管。采购主管自己发起，`down2up` 查一层、两层均返回本人。`down2up` 三层 `all` 依次返回采购、区域、总部主管。`find` 找到即停，不能据此认为会自动排除本人。
+
+### 按业务要求限制审批范围
+
+已有合适的普通申请人与主管账号时，使用 `delivery7 init --template department-leader --leader-policy parent --name 上级主管审批`。沿用普通工程交付步骤，**跳过 hierarchy**。设置 `submitter` 为申请人、`reviewer` 为预期主管。必须预先核对人员、范围与启动权限，预期账号不决定派单。实际主管与预期不符时停止，保留原任务排查。
+
+[AssignLeader](../delivery/templates/AssignLeader.java.in) 取申请人主部门，排除本人、停用及非本部门主管，按策略计算实际人员，覆盖主表 `APPROVER` 再回读，平台用 `formUser` 派单。审批时重新核对人员及字段。`local` 仅查本部门，`parent` 只查直属上级部门，上级无人不回落。`nearest` 从本部门向上最多十层。无候选、同层多候选、部门跨公司或循环时停止。只考虑主部门，不含兼任及个人汇报对象。三种策略均通过模拟 SDK 测试，事件使用 7.1GA 实际 SDK 编译通过，尚未实测主管登录签批。
 
 ## 绑定与保护范围
 
