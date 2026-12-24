@@ -62,6 +62,7 @@ def valid_app(app):
 
 
 TEMPLATES = {
+    "annual-budget": "年度预算总分总与信号汇聚",
     "contract-review": "合同并行审查与会签",
     "department-leader": "三级组织主管路由与规则复核",
     "dynamic-purchase": "采购人员字段派单和角色认领",
@@ -83,6 +84,10 @@ def example(app, title, template="simple", limits=None, leader_policy=None):
     check(limits is None or template in ("amount-tiers", "dynamic-purchase"), "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
+    if template == "annual-budget":
+        import budget_7
+
+        return budget_7.template(app, title, name)
     fields = [
         dict(name="DOC_NO", title="单号", type="TEXT"),
         dict(name="AMOUNT", title="金额", type="NUMBER", length="18,2"),
@@ -364,6 +369,15 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
         files.append(("CheckLeaders.java.in", java / "event/CheckLeaders.java"))
     if template == "contract-review":
         files.append(("ContractVote.java.in", java / "event/ContractVote.java"))
+    if template == "annual-budget":
+        files = [pair for pair in files if pair[0] != "SubmissionEvent.java.in"]
+        for cls in ("ValidateBudget", "Dispatch", "ChildEnded", "BudgetRollup"):
+            files.append(
+                (
+                    cls + ".java.in",
+                    java / ("service" if cls == "BudgetRollup" else "event") / (cls + ".java"),
+                )
+            )
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")
@@ -449,6 +463,7 @@ async def connection(instance, role):
                         "app.package.upload",
                         "app.upgrade",
                         "process.start.grant",
+                        "diagnostic.process.snapshot",
                     ),
                     "ADMIN_SCOPE",
                 )
@@ -1039,6 +1054,13 @@ class Project:
             )
             values["leader.policy"] = policy
             keys.update(["bo.name", "leader.policy"])
+        if self.spec.get("budget"):
+            check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("dept.name", "")), "BAD_TABLE_BINDING")
+            keys.add("dept.name")
+            values["budget.signal"] = self.spec["models"]["process"]["content"]["tasks"][1]["signalWait"][
+                "name"
+            ]
+            keys.add("budget.signal")
         if self.spec.get("contractReview"):
             check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("bo.name", "")), "BAD_TABLE_BINDING")
             keys.add("bo.name")
@@ -1194,6 +1216,18 @@ class Project:
         )
         gid = require_one((await groups(client, category))["groups"], "name", name)
         pid = self.state["models"][self.spec["acceptance"]["process"]]["id"]
+        if self.spec.get("budget"):
+            child = self.state["models"]["child"]["id"]
+            if not self.state.get("childGrant"):
+                self.begin("process.start.grant:child")
+                r = await call(
+                    "process.start.grant", appId=self.app, processDefId=child, securityGroupIds=[gid]
+                )
+                check(
+                    r["granted"] and r["verified"] and r["securityGroupIds"] == [gid], "GRANT_UNCONFIRMED"
+                )
+                self.finish(childGrant=[child, gid])
+            check(self.state["childGrant"] == [child, gid], "GRANT_CHANGED")
         if self.state.get("grant"):
             check(self.state["grant"] == [pid, gid], "GRANT_CHANGED")
             return dict(status="ALREADY_REQUESTED")
@@ -1215,6 +1249,8 @@ class Project:
         case = self.spec["acceptance"]
         models = self.state["models"]
         dynamic = self.spec.get("dynamicPurchase", False)
+        budget = self.spec.get("budget", False)
+        check(not (budget and record_only), "STRICT_BUDGET_VERIFY_ONLY")
         contract = self.spec.get("contractReview", False)
         check(not participant or (contract and write), "CONTRACT_PARTICIPANT_ONLY")
         check(not (contract and record_only), "STRICT_CONTRACT_VERIFY_ONLY")
@@ -1230,7 +1266,7 @@ class Project:
             graph = await m("process.describe", processDefId=pid)
             human = [n for n in graph["nodes"] if n["type"] == "userTask"]
             check(
-                (contract or batch or len(human) == 2)
+                (budget or contract or batch or len(human) == 2)
                 and not graph["issues"]
                 and all([v["formId"] for v in n["forms"]] == [fid] for n in human),
                 "UNEXPECTED_PROCESS",
@@ -1251,7 +1287,19 @@ class Project:
                 check_dynamic_routes(
                     self.spec["models"]["process"]["content"], human, models["bo"]["name"], None
                 )
-        cases = [] if contract else fixtures(case, "line" in models, human)
+            if budget:
+                child_graph = await m("process.describe", processDefId=models["child"]["id"])
+                child_view = await m("model.discover", modelType="DW", modelId=models["childLedger"]["id"])
+                check(
+                    child_view["content"]["processGroupId"] == child_graph["processGroupId"]
+                    and all(
+                        [v["formId"] for v in n["forms"]] == [models["childForm"]["id"]]
+                        for n in child_graph["nodes"]
+                        if n["type"] == "userTask"
+                    ),
+                    "WRONG_CHILD_MODELS",
+                )
+        cases = [] if contract or budget else fixtures(case, "line" in models, human)
         if dynamic:
             check(batch and all(row.get("starter") in actors for row in cases), "INVALID_STARTER")
             check_dynamic_routes(
@@ -1269,6 +1317,13 @@ class Project:
                 if write and (role == "submitter" or dynamic):
                     check(identity["canStart"] and identity["versionMatched"], "START_DENIED")
 
+            if budget:
+                import budget_7
+
+                if not write:
+                    return await budget_7.run(self, False, graph, child_graph, sub, rev, None)
+                async with connection(self.instance, "admin") as (diagnostic, _):
+                    return await budget_7.run(self, True, graph, child_graph, sub, rev, diagnostic)
             if contract:
                 import contract_7
 

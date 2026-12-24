@@ -1,0 +1,9 @@
+package @APP@.event;
+import com.actionsoft.bpms.bpmn.engine.listener.ExecuteListener;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import @APP@.service.BudgetRollup;
+public final class Dispatch extends ExecuteListener {
+    public void execute(ProcessExecutionContext ctx) {
+        BudgetRollup.dispatch(ctx.getProcessInstance());
+    }
+}

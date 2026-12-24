@@ -1,0 +1,92 @@
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from decimal import Decimal
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+import delivery_7 as d
+import budget_7 as b
+
+
+class BudgetTests(TestCase):
+    def setUp(self):
+        self.app = "com.awspaas.user.apps.budgetdemo"
+        self.spec = d.example(self.app, "预算", "annual-budget")
+        self.case = self.spec["acceptance"]
+
+    def test_template(self):
+        models = self.spec["models"]
+        self.assertEqual(len(models), 9)
+        parent = models["process"]["content"]
+        child = models["child"]["content"]
+        self.assertIn("signalWait", parent["tasks"][1])
+        self.assertNotIn("executionListeners", parent["tasks"][-1])
+        self.assertEqual(child["executionListeners"][0]["event"], "PROCESS_AFTER_COMPLETE")
+        self.assertEqual(child["tasks"][1]["returnAction"]["name"], "退回重编")
+        self.assertEqual(child["tasks"][1]["route"]["type"], "formUser")
+        with TemporaryDirectory() as root:
+            folder = Path(root) / "工程"
+            d.initialize(folder, self.app, "预算", "annual-budget")
+            self.assertEqual(
+                {p.stem for p in folder.rglob("*.java")},
+                {"BudgetRollup", "Dispatch", "ChildEnded", "ValidateBudget"},
+            )
+
+    def test_scope(self):
+        self.assertEqual(b.manifest(self.case), "RD:研发部:A,MKT:市场部:B,OPS:运营部:A")
+        self.case["scopes"] = self.case["scopes"][:1]
+        self.assertEqual(b.manifest(self.case), "RD:研发部:A")
+        self.case["scopes"] *= 2
+        with self.assertRaisesRegex(d.f.Stop, "BAD_SCOPE"):
+            b.manifest(self.case)
+
+    def test_invalid_inputs(self):
+        for patch in [
+            dict(code="a:b"),
+            dict(owner="admin"),
+            dict(amount="1.001"),
+            dict(name="部门,A"),
+            dict(amount="0.00"),
+            dict(draft="150000.25"),
+        ]:
+            case = dict(self.case, scopes=[dict(self.case["scopes"][0], **patch)])
+            with self.assertRaises(d.f.Stop):
+                b.manifest(case)
+
+    def test_no_draft_in_ledger(self):
+        data = dict(
+            total=1,
+            items=[dict(AMOUNT="80000.15")],
+            totals=dict(AMOUNT=dict(sum="80000.15", total="80000.15")),
+        )
+        b.check_ledger(data, [Decimal("80000.15")])
+        with self.assertRaisesRegex(d.f.Stop, "BUDGET_LEDGER_TOTAL"):
+            b.check_ledger(data, [Decimal("85000.15")])
+
+    def test_return_action(self):
+        record = ("id", "user", "部门复核", "退回重编", "修改")
+        comment = dict(
+            zip(("taskInstanceId", "createUser", "activityName", "actionName", "message"), record)
+        )
+        st = dict(comments=[comment], commentsTruncated=False, commentCount=1)
+        b.check_comments(st, [record])
+        comment["actionName"] = "提交"
+        with self.assertRaisesRegex(d.f.Stop, "BUDGET_COMMENTS"):
+            b.check_comments(st, [record])
+
+    def test_only_final_amount_restores_flow(self):
+        self.assertEqual(
+            b.expected_progress(self.case["scopes"]),
+            [
+                [0, "0.00", False],
+                [1, "150000.25", False],
+                [1, "150000.25", False],
+                [2, "230000.40", False],
+                [3, "280000.00", True],
+            ],
+        )
+        self.assertEqual(
+            b.expected_progress([self.case["scopes"][1]]),
+            [[0, "0.00", False], [0, "0.00", False], [1, "80000.15", True]],
+        )

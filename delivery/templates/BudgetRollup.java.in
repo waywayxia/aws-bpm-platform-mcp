@@ -1,0 +1,138 @@
+package @APP@.service;
+
+import com.actionsoft.bpms.bo.engine.BO;
+import com.actionsoft.bpms.bpmn.engine.model.run.delegate.ProcessInstance;
+import com.actionsoft.exception.BPMNError;
+import com.actionsoft.sdk.local.SDK;
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.logging.*;
+
+/** Single JVM, one child per scope. A returned task stays on the same child instance. */
+public final class BudgetRollup {
+    private static final Properties CFG=new Properties();
+    static {
+        try(var in=BudgetRollup.class.getResourceAsStream("/delivery.properties")){CFG.load(in);}
+        catch(Exception ex){throw new ExceptionInInitializerError(ex);}
+    }
+    private static final String PLAN=CFG.getProperty("bo.name"), DEPT=CFG.getProperty("dept.name"), LINE=CFG.getProperty("line.name");
+    private static final String P=CFG.getProperty("process.id"), C=CFG.getProperty("child.id"), SIGNAL=CFG.getProperty("budget.signal");
+    private static final String A=CFG.getProperty("submitter.uid"), B=CFG.getProperty("reviewer.uid");
+    private static final Logger LOG=Logger.getLogger(BudgetRollup.class.getName());
+    private static final ThreadPoolExecutor WORK=new ThreadPoolExecutor(1,1,15,TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(64),r->{Thread t=new Thread(r,"@APP@-budget");t.setDaemon(true);return t;});
+    static { WORK.allowCoreThreadTimeOut(true); }
+    private BudgetRollup(){}
+    record Scope(String code,String name,String owner,String reviewer){}
+    static void check(boolean ok,String msg){if(!ok) throw new BPMNError("BUDGET_INVALID",msg);}
+    static Map<String,Scope> parse(String value){
+        check(value!=null && value.length()<=120,"责任清单过长或为空");
+        var scopes=new LinkedHashMap<String,Scope>();
+        for(String token:value.split(",",-1)){
+            String[] p=token.split(":",-1);
+            check(p.length==3 && p[0].matches("[A-Z][A-Z0-9_]{0,9}") && p[1].matches("[\\p{L}0-9_-]{1,16}")
+                && p[2].matches("[AB]") && !scopes.containsKey(p[0]),"责任清单格式或编码错误");
+            boolean first="A".equals(p[2]);
+            scopes.put(p[0],new Scope(p[0],p[1],first?A:B,first?B:A));
+        }
+        check(scopes.size()<=8,"最多八个范围");return scopes;
+    }
+    static BO plan(ProcessInstance parent){
+        check(parent!=null && P.equals(parent.getProcessDefId()) && A.equals(parent.getCreateUser()),"总计划不匹配");
+        BO row=SDK.getBOAPI().getByProcess(PLAN,parent.getId());
+        check(row!=null && parent.getProcessBusinessKey().equals(row.getString("PLAN_NO")) && row.getString("BUD_YEAR").matches("20[0-9]{2}"),"总计划编号或年度不符");
+        return row;
+    }
+    static BigDecimal amount(BO row,String key){
+        String v=row.getString(key);
+        check(v!=null && v.matches("[0-9]{1,13}(\\.[0-9]{1,2})?"),"金额格式错误");
+        var n=new BigDecimal(v);check(n.signum()>0,"金额应为正数");return n;
+    }
+    static String key(String id,String code){return "PLAN7:"+id+":"+code;}
+    static String[] parts(ProcessInstance child){
+        String[] p=Objects.toString(child.getProcessBusinessKey(),"").split(":",-1);
+        check(C.equals(child.getProcessDefId()) && p.length==3 && "PLAN7".equals(p[0]) && !p[1].isBlank(),"不支持独立提交子预算");
+        return p;
+    }
+    static BigDecimal sum(ProcessInstance child,String pid,Scope s,BO parent,boolean assign){
+        var api=SDK.getBOAPI();
+        check(s!=null && C.equals(child.getProcessDefId()) && s.owner.equals(child.getCreateUser())
+            && key(pid,s.code).equals(child.getProcessBusinessKey()) && child.getId().equals(SDK.getProcessAPI().getVariable(pid,"BP_CHILD_"+s.code)),"子预算归属不符");
+        var row=api.getByProcess(DEPT,child.getId());
+        check(row!=null && pid.equals(row.getString("PARENT_ID")) && s.code.equals(row.getString("SCOPE_KEY"))
+            && s.name.equals(row.getString("DEPT_NAME")) && parent.getString("PLAN_NO").equals(row.getString("PLAN_NO"))
+            && parent.getString("BUD_YEAR").equals(row.getString("BUD_YEAR")),"子单与责任清单不匹配");
+        var lines=api.query(LINE).bindId(child.getId()).listPage(0,101);
+        check(!lines.isEmpty() && lines.size()<=100,"预算明细须有1至100行");
+        BigDecimal total=BigDecimal.ZERO;
+        for(BO line:lines){check(!line.getString("ITEM_NAME").isBlank(),"请填写科目");total=total.add(amount(line,"COST"));}
+        check(total.compareTo(amount(row,"AMOUNT"))==0,"明细合计不一致");
+        if(assign)check(api.update(DEPT,new BO().setId(row.getId()).set("APPROVER",s.reviewer))==1,"负责人绑定失败");
+        check(s.reviewer.equals(api.getByProcess(DEPT,child.getId()).getString("APPROVER")),"复核人不匹配");
+        return total;
+    }
+    public static void validate(ProcessInstance current){
+        if(P.equals(current.getProcessDefId())){
+            var row=plan(current);
+            for(String k:List.of("AMOUNT","FINISHED_N"))check(new BigDecimal(row.getString(k)).signum()==0,"初始汇总应为零");
+            for(var s:parse(row.getString("SCOPES")).values())check(SDK.getPermAPI().havingStartProcessPermission(s.owner,C),"负责人无启动权限");
+        } else {
+            var p=parts(current);var row=plan(SDK.getProcessQueryAPI().detailById(p[1]));
+            sum(current,p[1],parse(row.getString("SCOPES")).get(p[2]),row,true);
+        }
+    }
+    public static void dispatch(ProcessInstance parent){check(P.equals(parent.getProcessDefId()),"错误流程");queue(parent.getId(),null);}
+    public static void closed(ProcessInstance child){queue(parts(child)[1],child.getId());}
+    private static void queue(String id,String finished){
+        WORK.execute(()->{
+            try {
+                for(int i=0;i<30;i++){
+                    Thread.sleep(300);
+                    if(finished!=null){var row=SDK.getProcessQueryAPI().detailById(finished);if(row==null||!row.isEnd())continue;}
+                    if(reconcile(id,finished==null))return;
+                }
+                LOG.warning("预算等待提交超时，请核对订阅和归集状态 "+id);
+            }catch(InterruptedException e){Thread.currentThread().interrupt();}
+            catch(Exception e){LOG.log(Level.SEVERE,"预算归集未完成 "+id,e);}
+        });
+    }
+    static boolean waiting(String id){
+        return SDK.getTaskQueryAPI().processInstId(id).activeTask().list().stream().anyMatch(t->
+            "catchEvent".equals(t.getActivityType()) && "signal".equals(t.getExt1()) && SIGNAL.equals(t.getExt2()) && id.equals(t.getExt3()));
+    }
+    private static synchronized boolean reconcile(String id,boolean dispatch){
+        var parent=SDK.getProcessQueryAPI().detailById(id);
+        if(parent==null || parent.isEnd() || parent.isException())return true;
+        if(!waiting(id))return !dispatch;
+        var row=plan(parent);var api=SDK.getProcessAPI();String manifest=row.getString("SCOPES");
+        if(dispatch && api.getVariable(id,"BP_MANIFEST")==null)api.setVariable(id,"BP_MANIFEST",manifest);
+        check(manifest.equals(api.getVariable(id,"BP_MANIFEST")),"责任清单已变化");
+        var scopes=parse(manifest);int done=0;BigDecimal total=BigDecimal.ZERO;
+        for(var s:scopes.values()){
+            String k=key(id,s.code),var="BP_CHILD_"+s.code;
+            var child=SDK.getProcessQueryAPI().detailByBusinessKey(k);
+            if(child==null && dispatch && api.getVariable(id,var)==null){
+                SDK.getRepositoryAPI().getProcessDefinition(C);
+                child=api.createProcessInstance(C,k,s.owner,null,null,s.name+"预算编制-"+row.getString("PLAN_NO"),Map.of("BP_PARENT",id,"BP_SCOPE",s.code));
+            }
+            check(child!=null && C.equals(child.getProcessDefId()) && k.equals(child.getProcessBusinessKey()) && s.owner.equals(child.getCreateUser()),"子预算缺失或冲突");
+            if(dispatch){
+                Object known=api.getVariable(id,var);check(known==null||child.getId().equals(known),"子单绑定冲突");
+                api.setVariable(id,var,child.getId());
+                if(!child.isStart() && !child.isEnd())api.start(child);
+            }
+            check(child.getId().equals(api.getVariable(id,var)),"父子关联丢失");
+            if(child.isEnd() && !child.isException() && "end".equals(child.getControlState())){
+                total=total.add(sum(child,id,s,row,false));done++;
+            }
+        }
+        check(SDK.getBOAPI().update(PLAN,new BO().setId(row.getId()).set("FINISHED_N",done).set("AMOUNT",total))==1,"总计划更新未确认");
+        api.setVariable(id,"BP_TOTAL",total.toPlainString());api.setVariable(id,"BP_DONE",Integer.toString(done));
+        if(done==scopes.size() && waiting(id)){
+            SDK.getTaskAPI().signalEventReceived(SIGNAL,id);
+            check(!waiting(id),"订阅未消费");
+        }
+        return true;
+    }
+}

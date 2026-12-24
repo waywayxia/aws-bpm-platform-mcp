@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.9 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.10 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
 
 ## 前置条件
 
@@ -132,6 +132,28 @@ delivery7 models --apply
 本机 7.1GA 实测批准单 12000.02 元、修订单 8000.01 元，共 16 条任务意见，其中 4 票，另有增减人动作各一条。并签任务数 2 → 3 → 2，原两条任务 ID 保持不变。[只读复验](../python/examples/contract_7.py)核对模型、正式意见、双方任务历史、结论、台账、合计和零待办。增减人发生时才检查中间任务集合。遇到 `pending=contract.participants` 先回查原任务、成员与操作记录，不能重放。
 
 本例限定双账号、单轮会签、两名最终签署人。未验证三个独立岗位的隔离、第三人实际投票、驳回重提和并发提交。50% 用于双人归档的任务完成率，与按同意票比例表决分开。`addParticipant` 和 `removeParticipant` 调整并签成员，与普通单人任务的临时 `addSign`、`finishSign` 不同。此模板只支持严格 `verify`。
+
+## 年度预算总分总
+
+`delivery7 init --template annual-budget --name 年度预算归集` 生成总计划、部门预算、支出明细三个 BO，两张表单、两个流程和两张已办结台账。按前文执行 `create → models → build → deploy → grant → exercise → verify`。`grant` 对总计划和子预算都授权，安全组内全部成员获得对应启动权。请只在专用测试应用中使用。申报人 A 对应 `submitter`，B 对应 `reviewer`。所有业务操作按各自普通身份办理，`exercise` 另用管理连接只读 `diagnostic.process.snapshot` 核实实际订阅。
+
+建模前调整 `delivery.json` 中 `acceptance.year`、唯一计划编号 `number` 和 `scopes`。清单在下发时写入总表 `SCOPES`，每项为 `编码:名称:A或B`，逗号分隔。每个范围指定一个编制人，由另一人复核。支持 1 至 8 项，编码须唯一，整串最多 120 字符。金额为两位小数的字符串，测试脚本将 1 元列为管理费用，余款列为项目支出。配置 `draft` 会先提交初稿、退回编制节点重编，再按 `amount` 更新原明细。示例片段如下。
+
+```json
+{
+  "scopes": [
+    {"code":"RD","name":"研发部","owner":"submitter","amount":"150000.25"},
+    {"code":"MKT","name":"市场部","owner":"reviewer","draft":"85000.15","amount":"80000.15"},
+    {"code":"OPS","name":"运营部","owner":"submitter","amount":"49999.60"}
+  ]
+}
+```
+
+- `计划下发` 的 `TASK_AFTER_COMPLETE` 投递下发工作。父流程停在按实例订阅的中断信号等待节点。`TASK_BEFORE_COMPLETE` 只校验初始计划、清单或子单明细并绑定复核人，不在父确认节点拦截齐套。
+- [BudgetRollup](../delivery/templates/BudgetRollup.java.in) 先确认父订阅，冻结 `BP_MANIFEST`，按 `PLAN7:<父实例ID>:<范围编码>` 查找、复用或创建子单，保存 `BP_CHILD_<编码>`。子流程写入 `BP_PARENT` 和 `BP_SCOPE`。复核人按受控的另一普通账号写入原生人员字段，禁止子单独立提交。
+- 子流程的 `PROCESS_AFTER_COMPLETE` 回查正常结束实例，复核父子归属并以明细重算 `FINISHED_N` 和 `AMOUNT`。只有全部正常办结才执行 `signalEventReceived(信号名, 父实例ID)`。退回期间原来的子单继续活动，初稿不参与合计。集团财务汇审、集团确认均只读。
+- 本机实测进度为 0 → 150000.25 → 150000.25（退回）→ 230000.40 → 280000.00。等待阶段订阅 ID 一致且无人待办，齐套后只出现一条财务待办。11 条正式意见、3 行部门台账及 1 行总台账通过。[验收脚本](../python/examples/budget_7.py) 的 `verify` 核对本地保存的等待阶段证据、线上绑定、终态、正式意见和两个台账，无法从已办结流程重新观察过去的订阅。仅支持严格复验。
+- 单节点测试实现使用有界内存队列及单 JVM 串行归集。重复下发、重复回调及非正常结束不计入合计由模拟 SDK 测试覆盖。未验证集群、停机恢复、并发重编或已办结后新一轮追加。超时或队列异常先核对订阅、日志、清单、业务键、变量与实际子单，不盲目重发、广播信号或清除 `pending`。生产化还需持久补偿和跨节点协调。
 
 ## 绑定与保护范围
 

@@ -1,0 +1,9 @@
+package @APP@.event;
+import com.actionsoft.bpms.bpmn.engine.listener.InterruptListener;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import @APP@.service.BudgetRollup;
+public final class ValidateBudget extends InterruptListener {
+    public boolean execute(ProcessExecutionContext ctx) {
+        BudgetRollup.validate(ctx.getProcessInstance()); return true;
+    }
+}

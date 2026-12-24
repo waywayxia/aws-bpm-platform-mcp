@@ -9,3 +9,5 @@
 `leaderLab` 工程在创建应用后单独执行 `hierarchy --apply`，会真实新增独立公司、角色、4 个部门、5 个测试人员。该模式只验收规则复核单，主管流程仅核对模型。设置 `leaderPolicy` 的工程使用已有组织，不执行 `hierarchy`。
 
 `contract-review` 真实办理同意、修订各一单。可选 `exercise --apply --participant <第三个同公司测试账号>` 会实际新增并移除该成员的待办。最终固定两名签署人，50% 完成率只用于归档。详见运行包 `docs/delivery-7.md`。
+
+`annual-budget` 生成两条流程，`grant` 会同时授予总计划和子预算启动权。按 `acceptance.scopes` 设置编码、名称、编制人及金额。`draft` 用于退回重编。总计划按实例等待信号。`verify` 回查终态、审批意见、台账和已记录的等待证据。仅限单节点测试，详见 `docs/delivery-7.md`。

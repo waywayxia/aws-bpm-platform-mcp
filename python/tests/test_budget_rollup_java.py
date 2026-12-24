@@ -1,0 +1,134 @@
+"""Replay dispatch and child callbacks against the generated Java with an in-memory SDK."""
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from unittest import TestCase, skipUnless
+
+
+@skipUnless(shutil.which("java") and shutil.which("javac"), "requires JDK 17+")
+class BudgetRollupTests(TestCase):
+    def test_duplicate_delivery(self):
+        template = Path(__file__).resolve().parents[2] / "delivery/templates/BudgetRollup.java.in"
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "BudgetRollup.java").write_text(template.read_text().replace("@APP@", "test"))
+            (root / "delivery.properties").write_text(
+                "bo.name=P\ndept.name=D\nline.name=L\nprocess.id=parent\nchild.id=child\nbudget.signal=READY\nsubmitter.uid=a\nreviewer.uid=b\n"
+            )
+            (root / "BPMNError.java").write_text(
+                """package com.actionsoft.exception;
+public class BPMNError extends RuntimeException {public BPMNError(String code,String msg){super(msg);}}"""
+            )
+            (root / "BO.java").write_text(
+                """package com.actionsoft.bpms.bo.engine;
+import java.util.*;
+public class BO {
+    public Map<String,Object> data=new HashMap<>();
+    public BO setId(String id){return this;}
+    public BO set(String k,Object v){data.put(k,v);return this;}
+    public String getString(String k){return Objects.toString(data.get(k),"");}
+    public String getId(){return "row";}
+}"""
+            )
+            (root / "ProcessInstance.java").write_text(
+                """package com.actionsoft.bpms.bpmn.engine.model.run.delegate;
+public class ProcessInstance {
+    public String id,def,key,owner,state="active";public boolean started=false;
+    public ProcessInstance(String i,String d,String k,String u){id=i;def=d;key=k;owner=u;}
+    public String getId(){return id;}
+    public String getProcessDefId(){return def;}
+    public String getCreateUser(){return owner;}
+    public String getProcessBusinessKey(){return key;}
+    public boolean isStart(){return started;}
+    public boolean isEnd(){return !state.equals("active");}
+    public boolean isException(){return false;}
+    public String getControlState(){return state;}
+}"""
+            )
+            (root / "SDK.java").write_text(
+                """package com.actionsoft.sdk.local;
+import com.actionsoft.bpms.bo.engine.BO;
+import com.actionsoft.bpms.bpmn.engine.model.run.delegate.ProcessInstance;
+import java.util.*;
+public class SDK {
+    static SDK api=new SDK();
+    public static int signals,creates,starts;
+    public static Map<String,ProcessInstance> rows=new HashMap<>();
+    public static Map<String,Object> vars=new HashMap<>();
+    public static Map<String,BO> bos=new HashMap<>();
+    public static SDK getBOAPI(){return api;}
+    public static SDK getTaskQueryAPI(){return api;}
+    public static SDK getProcessAPI(){return api;}
+    public static SDK getPermAPI(){return api;}
+    public static SDK getRepositoryAPI(){return api;}
+    public static SDK getProcessQueryAPI(){return api;}
+    public static SDK getTaskAPI(){return api;}
+    public boolean havingStartProcessPermission(String u,String c){return true;}
+    public void getProcessDefinition(String id){}
+    public ProcessInstance detailById(String id){return rows.get(id);}
+    public ProcessInstance detailByBusinessKey(String k){return rows.get(k);}
+    public ProcessInstance createProcessInstance(String d,String k,String owner,String x,String y,String title,Map<String,String> vars){
+        creates++;var child=new ProcessInstance(k,d,k,owner);rows.put(k,child);return child;
+    }
+    public void start(ProcessInstance p){starts++;p.started=true;}
+    public Object getVariable(String id,String key){return vars.get(key);}
+    public void setVariable(String id,String key,Object v){vars.put(key,v);}
+    public SDK processInstId(String id){return this;}
+    public SDK activeTask(){return this;}
+    public List<SDK> list(){return signals==0?List.of(this):List.of();}
+    public String getActivityType(){return "catchEvent";}
+    public String getExt1(){return "signal";}
+    public String getExt2(){return "READY";}
+    public String getExt3(){return "p";}
+    public void signalEventReceived(String s,String id){if(!s.equals("READY")||!id.equals("p"))throw new AssertionError();signals++;}
+    public BO getByProcess(String table,String id){return bos.get(id);}
+    public int update(String table,BO row){bos.get("p").data.putAll(row.data);return 1;}
+    private String binding;
+    public SDK query(String table){return this;}
+    public SDK bindId(String id){binding=id;return this;}
+    public List<BO> listPage(int offset,int limit){return List.of(bos.get(binding));}
+}"""
+            )
+            (root / "Check.java").write_text(
+                """package test.service;
+import com.actionsoft.bpms.bo.engine.BO;
+import com.actionsoft.bpms.bpmn.engine.model.run.delegate.ProcessInstance;
+import com.actionsoft.sdk.local.SDK;
+import com.actionsoft.exception.BPMNError;
+public class Check {
+    static BO form(){return new BO().set("PLAN_NO","BP-1").set("BUD_YEAR","2027");}
+    static void check(boolean ok){if(!ok)throw new AssertionError();}
+    public static void main(String[] args)throws Exception {
+        try{BudgetRollup.parse("X:One:A,X:Two:B");throw new AssertionError();}catch(BPMNError expected){}
+        var run=BudgetRollup.class.getDeclaredMethod("reconcile",String.class,boolean.class);run.setAccessible(true);
+        SDK.rows.put("p",new ProcessInstance("p","parent","BP-1","a"));
+        SDK.bos.put("p",form().set("SCOPES","X:One:A,Y:Two:B"));
+        run.invoke(null,"p",true);run.invoke(null,"p",true);
+        check(SDK.creates==2 && SDK.starts==2 && SDK.signals==0);
+        var x=SDK.rows.get("PLAN7:p:X");var y=SDK.rows.get("PLAN7:p:Y");
+        SDK.bos.put(x.id,form().set("PARENT_ID","p").set("SCOPE_KEY","X").set("DEPT_NAME","One").set("APPROVER","b").set("AMOUNT","10.01").set("ITEM_NAME","one").set("COST","10.01"));
+        SDK.bos.put(y.id,form().set("PARENT_ID","p").set("SCOPE_KEY","Y").set("DEPT_NAME","Two").set("APPROVER","a").set("AMOUNT","20.02").set("ITEM_NAME","two").set("COST","20.02"));
+        x.state="end";y.state="terminate";run.invoke(null,"p",false);run.invoke(null,"p",false);
+        check(SDK.signals==0 && SDK.vars.get("BP_TOTAL").equals("10.01") && SDK.vars.get("BP_DONE").equals("1"));
+        y.state="end";run.invoke(null,"p",false);run.invoke(null,"p",false);
+        check(SDK.signals==1 && SDK.vars.get("BP_TOTAL").equals("30.03") && SDK.vars.get("BP_DONE").equals("2"));
+    }
+}"""
+            )
+            subprocess.run(
+                [
+                    "javac",
+                    "--release",
+                    "17",
+                    "-encoding",
+                    "UTF-8",
+                    "-d",
+                    ".",
+                    *[p.name for p in root.glob("*.java")],
+                ],
+                cwd=root,
+                check=True,
+                timeout=45,
+            )
+            subprocess.run(["java", "-cp", ".", "test.service.Check"], cwd=root, check=True, timeout=20)
