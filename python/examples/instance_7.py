@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sys
+import subprocess
 import warnings
 
 import first_install_7 as f
@@ -28,6 +29,14 @@ def service(instance, alias):
     f.require(re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', alias) and alias not in ('admin','local','modeling'),
               '请使用小写英文开头的独立业务别名')
     return 'com.awspaas.mcp7.business:' + f.item_for(instance).name + ':' + alias
+
+
+def registered(instance, alias):
+    result = subprocess.run(['/usr/bin/security','find-generic-password','-a',ACCOUNT,
+                             '-s',service(instance,alias)],stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
+    f.require(result.returncode in (0,44),'无法核对钥匙串登记状态')
+    return result.returncode == 0
 
 
 def business_env():
@@ -126,7 +135,8 @@ async def enroll(instance):
     f.require(sys.stdin.isatty() and sys.stdout.isatty(), '必须在本人终端中登记')
     business_env()
     print('本机 7.1GA', f.LOCAL, instance[0], '\n仅登记普通门户账号。每个别名单独保存，更新后重启对应进程。')
-    alias = f.prompt('业务别名，0 退出','submitter')
+    default='reviewer' if registered(instance,'submitter') and not registered(instance,'reviewer') else 'submitter'
+    alias = f.prompt('业务别名，0 退出',default)
     if alias in ('','0'):
         return
     key = service(instance,alias)
@@ -138,6 +148,8 @@ async def enroll(instance):
             print('已移除，请关闭此前打开的该业务进程')
         return
     if choice!='1':
+        return
+    if registered(instance,alias) and input('已有登记，输入 UPDATE 确认覆盖 '+alias+'，回车取消 > ').strip()!='UPDATE':
         return
     user = input('普通门户账号 > ').strip()
     if not user:

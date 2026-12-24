@@ -110,7 +110,7 @@ class ChannelTests(IsolatedAsyncioTestCase):
         for answer in ('0','SAVE'):
             with patch('sys.stdin.isatty',return_value=True),patch('sys.stdout.isatty',return_value=True), \
                  patch.object(inst.f,'prompt',side_effect=['submitter','1',answer]), \
-                 patch('builtins.input',return_value='fixture'),patch('builtins.print'), \
+                 patch('builtins.input',return_value='fixture'),patch('builtins.print'),patch.object(inst,'registered',return_value=False), \
                  patch('getpass.getpass',return_value='fixture-only'),patch.object(inst,'_backend') as store, \
                  patch.object(inst.Ordinary,'authenticate',AsyncMock(return_value='test')), \
                  patch.object(inst.Ordinary,'logout',AsyncMock()),patch.object(inst.Ordinary,'fetch_capabilities',AsyncMock()) as discover:
@@ -136,3 +136,18 @@ class ChannelTests(IsolatedAsyncioTestCase):
             with self.assertRaises(AwsGatewayError) as failure:
                 await inst.portal_login(inst.f.LOCAL,'fixture','fixture-only')
             self.assertEqual(failure.exception.error_code,'BUSINESS_AUTH_FAILED')
+
+    async def test_second_enrollment_offers_unused_role(self):
+        with patch('sys.stdin.isatty',return_value=True),patch('sys.stdout.isatty',return_value=True), \
+             patch('builtins.print'),patch.object(inst,'registered',side_effect=[True,False]), \
+             patch.object(inst.f,'prompt',return_value='0') as ask:
+            await inst.enroll(self.instance)
+            self.assertEqual(ask.call_args.args[1],'reviewer')
+
+    async def test_single_enrollment_cannot_overwrite_by_enter(self):
+        with patch('sys.stdin.isatty',return_value=True),patch('sys.stdout.isatty',return_value=True), \
+             patch('builtins.print'),patch.object(inst,'registered',return_value=True), \
+             patch.object(inst.f,'prompt',side_effect=['submitter','1']),patch('builtins.input',return_value=''), \
+             patch('getpass.getpass') as password:
+            await inst.enroll(self.instance)
+            password.assert_not_called()
