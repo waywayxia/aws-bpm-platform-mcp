@@ -1,0 +1,8 @@
+.delivery/
+.gradle/
+build/
+sdk/
+src/main/resources/delivery.properties
+*.app
+*.jar
+.env*

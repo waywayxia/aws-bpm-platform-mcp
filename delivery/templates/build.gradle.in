@@ -1,0 +1,19 @@
+plugins { id 'java' }
+java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+def sdk = providers.environmentVariable('AWS7_LIB').getOrElse('sdk')
+dependencies { compileOnly fileTree(dir: sdk, include: ['**/*.jar']) }
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
+    doFirst {
+        if (!file("${sdk}/aws-infrastructure-core-7.1.GA.jar").isFile()) throw new GradleException('Check AWS7_LIB')
+    }
+}
+tasks.named('processResources') {
+    doFirst { if (!file('src/main/resources/delivery.properties').isFile()) throw new GradleException('Run bind first') }
+}
+jar {
+    archiveFileName = '@APP@.jar'
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}

@@ -1,0 +1,20 @@
+package @APP@.event;
+
+import com.actionsoft.bpms.bpmn.engine.listener.ExecuteListener;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import java.util.Properties;
+
+/** Only the submission node has this event. The receipt is checked after completion. */
+public final class SubmissionEvent extends ExecuteListener {
+    @Override public void execute(ProcessExecutionContext context) throws Exception {
+        var bindings = new Properties();
+        try (var in = SubmissionEvent.class.getResourceAsStream("/delivery.properties")) {
+            bindings.load(in);
+        }
+        var instance = context.getProcessInstance();
+        if (!instance.getProcessDefId().equals(bindings.getProperty("process.id"))) {
+            throw new IllegalStateException("Process binding mismatch");
+        }
+        context.setVariable("DELIVERY_RECEIPT", instance.getId());
+    }
+}

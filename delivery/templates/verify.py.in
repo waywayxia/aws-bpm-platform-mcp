@@ -1,0 +1,11 @@
+"""Run the read-only checks for this project with the supplied trusted runtime."""
+import argparse
+from pathlib import Path
+import subprocess
+
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--runtime',type=Path,required=True)
+args=parser.parse_args()
+root=args.runtime.resolve()/'python'
+raise SystemExit(subprocess.call([str(root/'.venv/bin/python'),'-E','-s',str(root/'examples/delivery_7.py'),
+                                 'verify','--project',str(Path(__file__).resolve().parent)]))

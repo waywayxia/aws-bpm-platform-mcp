@@ -15,7 +15,7 @@ from upgrade_7 import validate_upgrade
 def build(out):
     out.mkdir(parents=True,exist_ok=False)
     names = subprocess.check_output(['git','ls-files','-z'],cwd=ROOT).decode().split('\0')
-    files = {ROOT/n for n in names if n and (n.startswith(('python/src/','python/examples/', 'contracts/','docs/','config/'))
+    files = {ROOT/n for n in names if n and (n.startswith(('python/src/','python/examples/', 'contracts/','docs/','config/','delivery/templates/'))
         or n in ('python/pyproject.toml','python/uv.lock','python/README.md','START.md','README.md','scripts/check_skill.py','scripts/package_app.py',
                  '7平台首次安装.command','7平台继续初始化.command','7平台环境检查.command','7平台业务账号.command','7平台双人登记.command'))}
     for build,(file,checksum,_,_) in PACKAGES.items():
@@ -27,12 +27,12 @@ def build(out):
             with ZipFile(out/'aws-bpm-mcpserver-1.0.4.zip','w') as app:
                 app.writestr(ZipInfo(FILE), file.read_bytes(), compress_type=ZIP_DEFLATED)
         files.add(file)
-    wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.3-py3-none-any.whl'
+    wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.4-py3-none-any.whl'
     shutil.copyfile(wheel,out/wheel.name)
     files.add(wheel)
-    with ZipFile(out/'aws-bpm-platform-mcp-7.1ga-macos-v0.1.3.zip','w') as bundle:
+    with ZipFile(out/'aws-bpm-platform-mcp-7.1ga-macos-v0.1.4.zip','w') as bundle:
         for path in sorted(files):
-            if path.is_symlink() or not path.is_file() or path.suffix not in {'.md','.command','.py','.json','.lock','.toml','.app','.whl'}:
+            if path.is_symlink() or not path.is_file() or path.suffix not in {'.md','.command','.py','.json','.lock','.toml','.app','.whl','.in'}:
                 raise ValueError('Unexpected runtime file')
             entry=ZipInfo('aws-bpm-platform-mcp/'+path.relative_to(ROOT).as_posix())
             entry.create_system=3
