@@ -7,3 +7,5 @@
 只读重验用 `python3 verify.py --runtime <运行包根目录>`。如果有未确认步骤，先读平台和 `audit`，禁止重复写入或手动清空记录。单表和主子表各验收一张单，分级审批按 `acceptance.cases` 默认办理四张，普通分级模板由同一账号审批。动态派单模板的两名账号须属于同一测试角色，用 `create --claim-role <角色ID> --apply` 绑定，按各单 starter 轮换发起，另一人审批与认领。主子表模板的 acceptance.lines 可调整项目和金额，合计须等于 amount。办结后复验读取节点校验时记录的行数与合计。
 
 `leaderLab` 工程在创建应用后单独执行 `hierarchy --apply`，会真实新增独立公司、角色、4 个部门、5 个测试人员。该模式只验收规则复核单，主管流程仅核对模型。设置 `leaderPolicy` 的工程使用已有组织，不执行 `hierarchy`。
+
+`contract-review` 真实办理同意、修订各一单。可选 `exercise --apply --participant <第三个同公司测试账号>` 会实际新增并移除该成员的待办。最终固定两名签署人，50% 完成率只用于归档。详见运行包 `docs/delivery-7.md`。

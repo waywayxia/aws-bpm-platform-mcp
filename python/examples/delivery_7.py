@@ -62,6 +62,7 @@ def valid_app(app):
 
 
 TEMPLATES = {
+    "contract-review": "合同并行审查与会签",
     "department-leader": "三级组织主管路由与规则复核",
     "dynamic-purchase": "采购人员字段派单和角色认领",
     "amount-tiers": "采购金额分级审批",
@@ -257,6 +258,81 @@ def example(app, title, template="simple", limits=None, leader_policy=None):
             0, dict(event="TASK_BEFORE_COMPLETE", clazz=app + ".event.CheckLeaders")
         )
         spec["acceptance"]["comments"] = ["提交主管规则核验", "核对主管解析结果，同意"]
+    if template == "contract-review":
+        models = spec["models"]
+        models["bo"]["content"]["fields"] = fields + [dict(name="VERDICT", title="会签结论", type="TEXT")]
+        models["form"]["content"]["fields"] = fields + [
+            dict(models["bo"]["content"]["fields"][-1], isDisplay=False)
+        ]
+        ledger = models["ledger"]["content"]
+        ledger["columns"].append("VERDICT")
+        proc = models["process"]["content"]
+        start = proc["tasks"][0]
+
+        def task(title, *roles, **extra):
+            return dict(
+                title=title,
+                formPermissions=dict(readonly=True),
+                route=dict(type="fixedUsers", users=["${" + role + ".uid}" for role in roles]),
+                **extra,
+            )
+
+        a, b = "submitter", "reviewer"
+        start["branch"] = dict(
+            type="parallel",
+            label="专业审查",
+            paths=[
+                dict(tasks=[task(title, role)]) for title, role in [("业务审查", a), ("财务审查", b), ("法务审查", a)]
+            ],
+        )
+        menus = [
+            dict(
+                id="obj_" + uuid.uuid4().hex,
+                actionName=label,
+                actionType="",
+                isDefault=i == 1,
+                orderIndex=i,
+                validateForm=True,
+                isValidateForm=True,
+                defaultMsg="",
+                msgRequired=1,
+                targetDefId="",
+                tooltip="",
+                remindClazz="",
+                remindType="",
+                iconColor="",
+                compensateSQL="",
+                **{"default": i == 1},
+            )
+            for i, label in enumerate(["同意", "不同意"], 1)
+        ]
+        vote = task(
+            "合同会签", a, b, sign="parallel", collaboration=dict(manageParticipants=True), commentModels=menus
+        )
+        count = task(
+            "核对票决",
+            b,
+            executionListeners=[dict(event="TASK_BEFORE_COMPLETE", clazz=app + ".event.ContractVote")],
+        )
+        count["branch"] = dict(
+            type="exclusive",
+            label="会签结论",
+            paths=[
+                dict(
+                    label="全员同意",
+                    condition=dict(
+                        boName="${bo.name}", field="VERDICT", fieldTitle="会签结论", op="=", value="APPROVED"
+                    ),
+                    tasks=[task("任选一人归档", a, b, sign="parallel", completionCondition=0.5)],
+                ),
+                dict(label="需修订", default=True, tasks=[task("修订登记", a)]),
+            ],
+        )
+        proc["tasks"] = [start, vote, count]
+        spec["contractReview"] = True
+        spec["acceptance"] = dict(
+            process="process", form="form", view="ledger", number=spec["acceptance"]["number"]
+        )
     return spec
 
 
@@ -286,6 +362,8 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
         files.append(("AssignLeader.java.in", java / "event/AssignLeader.java"))
     elif template == "department-leader":
         files.append(("CheckLeaders.java.in", java / "event/CheckLeaders.java"))
+    if template == "contract-review":
+        files.append(("ContractVote.java.in", java / "event/ContractVote.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")
@@ -961,6 +1039,9 @@ class Project:
             )
             values["leader.policy"] = policy
             keys.update(["bo.name", "leader.policy"])
+        if self.spec.get("contractReview"):
+            check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("bo.name", "")), "BAD_TABLE_BINDING")
+            keys.add("bo.name")
         if "line" in self.spec["models"]:
             for key in ("bo.name", "line.name"):
                 check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get(key, "")), "BAD_TABLE_BINDING")
@@ -1125,7 +1206,7 @@ class Project:
         self.finish(grant=[pid, gid])
         return dict(status="GRANTED", group=name)
 
-    async def acceptance(self, write, *, record_only=False):
+    async def acceptance(self, write, *, record_only=False, participant=None):
         check(not (write and record_only), "READ_ONLY_ACTION")
         check(
             self.state.get("deployed") == self.state.get("jar") and self.state.get("grant"),
@@ -1134,6 +1215,9 @@ class Project:
         case = self.spec["acceptance"]
         models = self.state["models"]
         dynamic = self.spec.get("dynamicPurchase", False)
+        contract = self.spec.get("contractReview", False)
+        check(not participant or (contract and write), "CONTRACT_PARTICIPANT_ONLY")
+        check(not (contract and record_only), "STRICT_CONTRACT_VERIFY_ONLY")
         batch = "cases" in case
         pid = models[case["process"]]["id"]
         fid = models[case["form"]]["id"]
@@ -1146,7 +1230,7 @@ class Project:
             graph = await m("process.describe", processDefId=pid)
             human = [n for n in graph["nodes"] if n["type"] == "userTask"]
             check(
-                (batch or len(human) == 2)
+                (contract or batch or len(human) == 2)
                 and not graph["issues"]
                 and all([v["formId"] for v in n["forms"]] == [fid] for n in human),
                 "UNEXPECTED_PROCESS",
@@ -1167,7 +1251,7 @@ class Project:
                 check_dynamic_routes(
                     self.spec["models"]["process"]["content"], human, models["bo"]["name"], None
                 )
-        cases = fixtures(case, "line" in models, human)
+        cases = [] if contract else fixtures(case, "line" in models, human)
         if dynamic:
             check(batch and all(row.get("starter") in actors for row in cases), "INVALID_STARTER")
             check_dynamic_routes(
@@ -1185,6 +1269,10 @@ class Project:
                 if write and (role == "submitter" or dynamic):
                     check(identity["canStart"] and identity["versionMatched"], "START_DENIED")
 
+            if contract:
+                import contract_7
+
+                return await contract_7.run(self, write, graph, sub, rev, participant)
             channels = {"submitter": sub, "reviewer": rev}
 
             async def ledger():
@@ -1433,6 +1521,7 @@ class Project:
 
 
 async def execute(args):
+    check(not args.participant or args.action == "exercise", "PARTICIPANT_ONLY_AT_EXERCISE")
     check(args.limits is None or args.action == "init", "LIMITS_ONLY_AT_INIT")
     check(args.claim_role is None or args.action == "create", "CLAIM_ROLE_ONLY_AT_CREATE")
     check(args.leader_policy is None or args.action == "init", "POLICY_ONLY_AT_INIT")
@@ -1470,7 +1559,9 @@ async def execute(args):
         if args.action in ("exercise", "verify", "verify-record"):
             check(args.action != "verify-record" or not args.apply, "READ_ONLY_ACTION")
             return await project.acceptance(
-                args.action == "exercise", record_only=args.action == "verify-record"
+                args.action == "exercise",
+                record_only=args.action == "verify-record",
+                participant=args.participant,
             )
         if args.action in ("models", "audit", "deploy", "grant"):
             async with connection(instance, "model") as (call, client):
@@ -1536,6 +1627,7 @@ def main():
     parser.add_argument("--template", choices=TEMPLATES, default="simple")
     parser.add_argument("--team")
     parser.add_argument("--claim-role")
+    parser.add_argument("--participant")
     parser.add_argument("--category", default="用户")
     parser.add_argument("--group")
     parser.add_argument("--gradle", default="gradle")

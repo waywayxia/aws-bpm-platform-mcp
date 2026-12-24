@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.8 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.9 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
 
 ## 前置条件
 
@@ -118,10 +118,25 @@ delivery7 models --apply
 
 [AssignLeader](../delivery/templates/AssignLeader.java.in) 取申请人主部门，排除本人、停用及非本部门主管，按策略计算实际人员，覆盖主表 `APPROVER` 再回读，平台用 `formUser` 派单。审批时重新核对人员及字段。`local` 仅查本部门，`parent` 只查直属上级部门，上级无人不回落。`nearest` 从本部门向上最多十层。无候选、同层多候选、部门跨公司或循环时停止。只考虑主部门，不含兼任及个人汇报对象。三种策略均通过模拟 SDK 测试，事件使用 7.1GA 实际 SDK 编译通过，尚未实测主管登录签批。
 
+## 合同并行审查与会签
+
+新工程执行 `delivery7 init --template contract-review --name 合同联审`，按前文完成 `create → models → build → deploy → grant`。`exercise --apply` 真实办理两张测试单。需要演练增减人时，首次改用 `delivery7 exercise --apply --participant "$TEST_UID"`，指定与两名办理人同公司、已启用且不同于两人的第三个普通测试账号。脚手架不会自动创建该账号。该操作会向第三人实际下发待办，在其未办理且两名原成员都未签署时移除。仅使用专用测试账号，不能传实际业务人员。已完成的实例只做核对，不补做增减人。
+
+| 阶段 | 建模与验收 |
+|---|---|
+| 专业审查 | 申报后并行分出业务、财务、法务三条路径。A 兼办业务和法务，B 办财务。两单反序完成，按节点和账号定位任务，三条都办完才汇聚。 |
+| 合同会签 | 同一节点 `sign=parallel`，全员完成，启用 `manageParticipants`，不显式传 `completionCondition`。两个自定义前进菜单为“同意”和“不同意”。一票反对仍等待另一人提交。 |
+| 核对票决 | [节点事件](../delivery/templates/ContractVote.java.in)读取本轮正式意见，按名称筛选“合同会签”，核对两名指定人员、不同任务 ID 和明确菜单。仅忽略增加人员、删除人员两类动作。把结论写回主表 `VERDICT` 和变量 `CONTRACT_VERDICT`。字段需保留在表单配置中并设 `isDisplay=false`。 |
+| 归档或修订 | 只有 `APPROVED` 走双人 50% 完成率归档，B 提交后 A 的归档任务历史为 `delete`。`REVISE` 走修订登记后正常结束，未进入归档。两单都计入已办结台账，统计批准金额时要过滤结论。 |
+
+本机 7.1GA 实测批准单 12000.02 元、修订单 8000.01 元，共 16 条任务意见，其中 4 票，另有增减人动作各一条。并签任务数 2 → 3 → 2，原两条任务 ID 保持不变。[只读复验](../python/examples/contract_7.py)核对模型、正式意见、双方任务历史、结论、台账、合计和零待办。增减人发生时才检查中间任务集合。遇到 `pending=contract.participants` 先回查原任务、成员与操作记录，不能重放。
+
+本例限定双账号、单轮会签、两名最终签署人。未验证三个独立岗位的隔离、第三人实际投票、驳回重提和并发提交。50% 用于双人归档的任务完成率，与按同意票比例表决分开。`addParticipant` 和 `removeParticipant` 调整并签成员，与普通单人任务的临时 `addSign`、`finishSign` 不同。此模板只支持严格 `verify`。
+
 ## 绑定与保护范围
 
 - 工程内 `event`、`controller`、`job`、`atform`、`service` 平级。应用插件类置于根包。局部节点事件 `SubmissionEvent` 挂在申报节点 `TASK_AFTER_COMPLETE`，只在配置的流程定义下写回 `DELIVERY_RECEIPT`。确认回执等于当前实例 ID，才能进入复核验收。
-- 每个模型按清单顺序执行 `model.plan → model.validate → model.apply → model.discover`。`${bo.name}` 使用 BO 实际名称，`${form.id}` 和 `${process.id}` 取实际保存 ID，`${reviewer.uid}` 取对应业务别名。不能把临时 UUID 当作保存结果。模型集合建完后再取摘要，避免表单保存规范化 BO 导致误判。可用完整值占位符引用已保存的其他模型。支持本应用的串行和金额分级模板，事件类限本应用 `event` 包。
+- 每个模型按清单顺序执行 `model.plan → model.validate → model.apply → model.discover`。`${bo.name}` 使用 BO 实际名称，`${form.id}` 和 `${process.id}` 取实际保存 ID，`${reviewer.uid}` 取对应业务别名。不能把临时 UUID 当作保存结果。模型集合建完后再取摘要，避免表单保存规范化 BO 导致误判。可用完整值占位符引用已保存的其他模型。支持本应用的串行、金额分级和合同联审模板，事件类限本应用 `event` 包。
 - 构建前核对实际 ID、模型摘要、节点与事件；将 `*.id`、`*.uid` 和主子表所需的两个 BO 实际表名生成到 `src/main/resources/delivery.properties`，校验 JAR 内的资源和事件类。工程、包和备份含现场映射，仅本机保留。不要在源码中保存密码、SID 或引导配置。
 - 部署仅针对当前工程，核对已装应用名称、版本、当前构建、现场 JAR、待处理介质及新包摘要。只组装当前 BO、表单、流程、视图、模板和业务 JAR。保留 `installDate`，只增加构建号。含其他第三方 JAR、自定义 Web 文件等非模板资产时会停止。最大上传 700 KiB。平台原生升级后回读运行状态、JAR 和模型基线。JAR 未变时不重复升级。
 - `.delivery/<实例标识>/state.json` 保存应用来源、模型映射、最后计划、构建、验收实例及待确认步骤。每次写入前记录 `pending`。发生超时、应用变动或异常时，先运行 `audit`，按计划、模型、应用、业务键或待办回查真实状态；不自动清除 `pending`，不要盲目重放。锁仅作用于同一工程目录。`build-N/before` 是升级前安装目录副本，不包含数据库。涉及回退时同步核对模型、授权和已有单据。不要直接删除现场应用。

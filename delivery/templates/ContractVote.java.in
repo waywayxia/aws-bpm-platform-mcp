@@ -1,0 +1,39 @@
+package @APP@.event;
+
+import com.actionsoft.bpms.bo.engine.BO;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import com.actionsoft.bpms.bpmn.engine.listener.InterruptListener;
+import com.actionsoft.exception.BPMNError;
+import com.actionsoft.sdk.local.SDK;
+import java.util.*;
+
+/** Single review round. Count explicit menu choices, never comments or participation changes. */
+public final class ContractVote extends InterruptListener {
+    @Override public boolean execute(ProcessExecutionContext ctx) {
+        var cfg=new Properties();
+        try(var in=ContractVote.class.getResourceAsStream("/delivery.properties")) { cfg.load(in); }
+        catch(java.io.IOException ex){throw new IllegalStateException(ex);}
+        var pi=ctx.getProcessInstance();
+        if(!pi.getProcessDefId().equals(cfg.getProperty("process.id"))) throw new IllegalStateException("Wrong process");
+        var voters=Set.of(cfg.getProperty("submitter.uid"),cfg.getProperty("reviewer.uid"));
+        var votes=new HashMap<String,String>();
+        var ids=new HashSet<String>();
+        for(var c:SDK.getProcessAPI().getCommentsById(pi.getId())) {
+            if(!"合同会签".equals(c.getActivityName())) continue;
+            var choice=c.getActionName();
+            if("增加人员".equals(choice)||"删除人员".equals(choice)) continue;
+            if(!("同意".equals(choice)||"不同意".equals(choice)) || !voters.contains(c.getCreateUser())
+                    || votes.put(c.getCreateUser(),choice)!=null || c.getTaskInstId()==null || !ids.add(c.getTaskInstId())
+                    || c.getMsg()==null || c.getMsg().isBlank()) throw new BPMNError("INVALID_VOTE","请核对会签人员和审核菜单");
+        }
+        if(!votes.keySet().equals(voters)) throw new BPMNError("MISSING_VOTE","两名测试人员均须签署意见");
+        String verdict=votes.containsValue("不同意")?"REVISE":"APPROVED";
+        var api=SDK.getBOAPI();var table=cfg.getProperty("bo.name");
+        var row=api.getByProcess(table,pi.getId());
+        if(row==null || api.update(table,new BO().setId(row.getId()).set("VERDICT",verdict))!=1
+                || !verdict.equals(api.getByProcess(table,pi.getId()).getString("VERDICT")))
+            throw new BPMNError("VOTE_NOT_SAVED","会签结论未保存");
+        ctx.setVariable("CONTRACT_VERDICT",verdict);
+        return true;
+    }
+}
