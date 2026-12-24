@@ -61,10 +61,11 @@ def valid_app(app):
     return app
 
 
-TEMPLATES = {"simple": "单表双人审批", "master-detail": "主子表双人审批，逐行校验金额"}
+TEMPLATES = {"amount-tiers": "采购金额分级审批", "simple": "单表双人审批", "master-detail": "主子表双人审批，逐行校验金额"}
 
 
-def example(app, title, template="simple"):
+def example(app, title, template="simple", limits=None):
+    check(limits is None or template == "amount-tiers", "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
     fields = [
@@ -126,7 +127,7 @@ def example(app, title, template="simple"):
         ),
     )
 
-    if template == "master-detail":
+    if template in ("master-detail", "amount-tiers"):
         detail = [
             dict(name="ITEM_NAME", title="项目", type="TEXT"),
             dict(name="COST", title="金额", type="NUMBER", length="18,2"),
@@ -147,13 +148,59 @@ def example(app, title, template="simple"):
             dict(ITEM_NAME="交通费", COST="80.00"),
             dict(ITEM_NAME="材料费", COST="43.45"),
         ]
+    if template == "amount-tiers":
+        low, high = limits if limits is not None else (5000, 50000)
+        check(type(low) is int and type(high) is int and 0 < low < high < 10 ** 10, "INVALID_LIMITS")
+        freight = Decimal("100.00") if low > 100 else Decimal("0.01")
+        submit, review = tasks
+
+        def path(label, titles, **options):
+            return dict(label=label, tasks=[dict(review, title=t) for t in titles], **options)
+
+        def rule(op, value):
+            return dict(boName="${bo.name}", field="AMOUNT", fieldTitle="金额", op=op, value=value)
+
+        submit["branch"] = dict(
+            type="exclusive",
+            label="采购金额",
+            paths=[
+                path(f"不超过{low}元", ["小额部门审批"], condition=rule("<=", str(low))),
+                path(f"超过{high}元", ["大额部门审批", "大额财务审批", "总经理审批"], condition=rule(">", str(high))),
+                path(f"超过{low}至{high}元", ["部门审批", "财务审批"], default=True),
+            ],
+        )
+        tasks.pop()
+        base_number = spec["acceptance"]["number"]
+        cases = []
+        for i, (amount, route) in enumerate(
+            [
+                (f"{low}.00", ["申报", "小额部门审批"]),
+                (f"{low}.01", ["申报", "部门审批", "财务审批"]),
+                (f"{high}.00", ["申报", "部门审批", "财务审批"]),
+                (f"{high}.01", ["申报", "大额部门审批", "大额财务审批", "总经理审批"]),
+            ],
+            1,
+        ):
+            cases.append(
+                dict(
+                    number=f"{base_number}-{i}",
+                    amount=amount,
+                    route=route,
+                    lines=[
+                        dict(ITEM_NAME="采购物资", COST=str(Decimal(amount) - freight)),
+                        dict(ITEM_NAME="运输费", COST=str(freight)),
+                    ],
+                    comments=["提交采购申请"] + [t + "，同意" for t in route[1:]],
+                )
+            )
+        spec["acceptance"] = dict(process="process", form="form", view="ledger", cases=cases)
     return spec
 
 
-def initialize(folder, app, title, template="simple"):
+def initialize(folder, app, title, template="simple", limits=None):
     valid_app(app)
     check(title and 0 < len(title.strip()) <= 30 and title.isprintable(), "INVALID_TITLE")
-    spec = example(app, title, template)
+    spec = example(app, title, template, limits)
     folder.mkdir(parents=True, exist_ok=False)
     store(folder / "delivery.json", spec)
     templates = f.ROOT / "delivery/templates"
@@ -168,7 +215,7 @@ def initialize(folder, app, title, template="simple"):
         ("README.md.in", "README.md"),
         ("ignore.in", ".gitignore"),
     ]
-    if template == "master-detail":
+    if template in ("master-detail", "amount-tiers"):
         files.append(("ValidateLines.java.in", java / "event/ValidateLines.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
@@ -276,12 +323,19 @@ async def inventory(call, app):
     return out
 
 
+def all_tasks(spec):
+    for task in spec.get("tasks", []):
+        yield task
+        for path in task.get("branch", {}).get("paths", []):
+            yield from all_tasks(path)
+
+
 def listeners(spec):
     def collect(node):
         return {(i["event"], i["clazz"]) for i in node.get("executionListeners", [])}
 
     result = {("process", *v) for v in collect(spec)}
-    for task in spec.get("tasks", []):
+    for task in all_tasks(spec):
         result.update((task["title"], *v) for v in collect(task))
     return result
 
@@ -370,6 +424,79 @@ def drift(state, current, sections):
                 "checksum"
             ]
     return result
+
+
+def fixtures(case, detail, human):
+    batch = "cases" in case
+    cases = case.get("cases", [case])
+    check(isinstance(cases, list) and 1 <= len(cases) <= 10, "INVALID_CASES")
+    names = [node["title"] for node in human]
+    check(len(set(names)) == len(names), "AMBIGUOUS_NODES")
+    numbers = set()
+    covered = set()
+    for row in cases:
+        number = row["number"]
+        amount = Decimal(row["amount"])
+        check(
+            re.fullmatch("[A-Za-z0-9_-]{1,40}", number)
+            and number not in numbers
+            and amount.is_finite()
+            and 0 < amount < 10 ** 10
+            and amount.as_tuple().exponent >= -2,
+            "INVALID_FIXTURE",
+        )
+        numbers.add(number)
+        check(detail == ("lines" in row), "MISSING_DETAIL_CONFIG")
+        if detail:
+            fixture_lines(row)
+        route = row["route"] if batch else names
+        check(
+            isinstance(route, list)
+            and 2 <= len(route) <= 4
+            and len(set(route)) == len(route)
+            and set(route) <= set(names)
+            and (not batch or route[0] == "申报"),
+            "INVALID_ROUTE",
+        )
+        covered.update(route)
+        check(
+            len(row["comments"]) == len(route)
+            and all(isinstance(v, str) and v.strip() for v in row["comments"]),
+            "INVALID_COMMENTS",
+        )
+    check(covered == set(names), "UNCOVERED_NODE")
+    return cases
+
+
+def check_history(history, nodes, comments):
+    # The platform returns this user's completed tasks in reverse end-time order.
+    tasks = list(reversed(history["myTaskHistory"]))
+    check(not history["myTaskHistoryTruncated"] and len(tasks) == len(nodes), "INCOMPLETE_HISTORY")
+    for task, node in zip(tasks, nodes):
+        check(
+            task["controlState"] == "complete"
+            and task["endTime"]
+            and task["activityDefinitionId"] == node["id"]
+            and comments.get(node["title"]) == task["taskInstanceId"],
+            "ROUTE_HISTORY_MISMATCH",
+        )
+
+
+def check_ledger(report, expected):
+    items = report["items"]
+    check(
+        report["total"] == len(items) == len(expected)
+        and {v["DOC_NO"]: Decimal(str(v["AMOUNT"])) for v in items} == expected,
+        "LEDGER_MISMATCH",
+    )
+    if expected:
+        check(
+            all(
+                Decimal(str(report["totals"]["AMOUNT"][k])) == sum(expected.values())
+                for k in ["sum", "total"]
+            ),
+            "LEDGER_TOTAL_MISMATCH",
+        )
 
 
 class Project:
@@ -479,7 +606,7 @@ class Project:
             if kind == "PROCESS":
                 for _, _, clazz in listeners(spec):
                     check(clazz.startswith(self.app + ".event."), "FOREIGN_HANDLER")
-                for node in [spec, *spec.get("tasks", [])]:
+                for node in [spec, *all_tasks(spec)]:
                     if node.get("formId"):
                         check(
                             any(v["id"] == node["formId"] and v["type"] == "FORM" for v in known.values()),
@@ -769,31 +896,19 @@ class Project:
         )
         case = self.spec["acceptance"]
         models = self.state["models"]
-        check(("line" in models) == ("lines" in case), "MISSING_DETAIL_CONFIG")
-        lines = fixture_lines(case) if "line" in models else []
+        batch = "cases" in case
         pid = models[case["process"]]["id"]
         fid = models[case["form"]]["id"]
         view = models[case["view"]]["id"]
         check(pid == self.state["grant"][0], "WRONG_PROCESS")
         users = self.users()
         actors = self.spec["actors"]
-        number = case["number"]
-        amount = Decimal(case["amount"])
-        check(
-            re.fullmatch("[A-Za-z0-9_-]{1,40}", number)
-            and 0 < amount < 10 ** 10
-            and amount.as_tuple().exponent >= -2,
-            "INVALID_FIXTURE",
-        )
-        check(
-            len(case["comments"]) == 2 and all(str(v).strip() for v in case["comments"]), "INVALID_COMMENTS"
-        )
         async with connection(self.instance, "model") as (m, _):
             audit = await self.audit(m, record_only=record_only)
             graph = await m("process.describe", processDefId=pid)
             human = [n for n in graph["nodes"] if n["type"] == "userTask"]
             check(
-                len(human) == 2
+                (batch or len(human) == 2)
                 and not graph["issues"]
                 and all([v["formId"] for v in n["forms"]] == [fid] for n in human),
                 "UNEXPECTED_PROCESS",
@@ -803,6 +918,7 @@ class Project:
                 == graph["processGroupId"],
                 "WRONG_VIEW",
             )
+        cases = fixtures(case, "line" in models, human)
         async with connection(self.instance, actors["submitter"]) as (sub, _), connection(
             self.instance, actors["reviewer"]
         ) as (rev, _):
@@ -815,146 +931,184 @@ class Project:
             async def ledger():
                 return await sub("dw.query", dwViewId=view)
 
-            if not self.state.get("iid"):
-                check(write, "NO_RECORDED_TEST")
-                check((await ledger())["total"] == 0, "EXPECTED_EMPTY_TEST_VIEW")
-                self.begin("instance.start")
-                result = await sub(
-                    "instance.start",
-                    processDefId=pid,
-                    businessKey=number,
-                    title=self.spec["name"] + "-" + number,
-                )
-                check(
-                    result["starter"] == users["submitter"] and result["versionMatched"],
-                    "START_UNCONFIRMED",
-                )
-                self.finish(iid=result["processInstanceId"])
-            iid = self.state["iid"]
-
-            async def state():
-                return await sub(
-                    "process.status.get",
-                    processInstanceId=iid,
-                    includeComments=True,
-                    variableNames=[MARK, "DELIVERY_LINES"] if lines else [MARK],
-                )
-
-            async def inbox(c):
-                return (await c("task.list.mine", processInstanceId=iid))["items"]
-
-            for index, c in enumerate((sub, rev)):
-                st = await state()
-                check(
-                    st["processDefinitionId"] == pid
-                    and st["businessKey"] == number
-                    and not st["exception"],
-                    "WRONG_INSTANCE",
-                )
-                if st["ended"]:
-                    break
-                check(write, "TEST_IN_PROGRESS")
-                if st["commentCount"] > index:
-                    continue
-                tasks = await inbox(c)
-                check(
-                    len(tasks) == len(st["tasks"]) == st["activeTaskCount"] == 1
-                    and st["commentCount"] == index
-                    and tasks[0]["activityDefinitionId"] == human[index]["id"]
-                    and not await inbox(sub if index else rev),
-                    "TASK_MISMATCH",
-                )
-                tid = tasks[0]["taskInstanceId"]
-                check(tid == st["tasks"][0]["taskInstanceId"], "TASK_CHANGED")
-                form = await c("form.runtime.get", taskInstanceId=tid)
-                check(form["formDefId"] == fid and form["readonly"] == bool(index), "FORM_ACCESS_MISMATCH")
-                if index == 0 and form["isCreate"]:
-                    self.begin("form.runtime.save")
-                    result = await c(
-                        "form.runtime.save",
-                        taskInstanceId=tid,
-                        revision=form["revision"],
-                        values={"DOC_NO": number, "AMOUNT": float(amount)},
+            nodes = {n["title"]: n for n in human}
+            completed = {}
+            reports = []
+            if batch:
+                records = self.state.setdefault("records", {})
+                check(set(records) <= set(row["number"] for row in cases), "CASE_SET_CHANGED")
+            for case in cases:
+                number = case["number"]
+                amount = Decimal(case["amount"])
+                lines = fixture_lines(case) if "line" in models else []
+                record = records.setdefault(number, {}) if batch else self.state
+                if batch:
+                    human = [nodes[t] for t in case["route"]]
+                if not record.get("iid"):
+                    check(write, "NO_RECORDED_TEST")
+                    check_ledger(await ledger(), completed)
+                    self.begin("instance.start")
+                    result = await sub(
+                        "instance.start",
+                        processDefId=pid,
+                        businessKey=number,
+                        title=self.spec["name"] + "-" + number,
                     )
-                    check(result["saved"], "SAVE_UNCONFIRMED")
-                    form = await c("form.runtime.get", taskInstanceId=tid)
+                    check(
+                        result["starter"] == users["submitter"] and result["versionMatched"],
+                        "START_UNCONFIRMED",
+                    )
+                    record["iid"] = result["processInstanceId"]
                     self.finish()
-                check(
-                    not form["isCreate"]
-                    and form["values"]["DOC_NO"] == number
-                    and Decimal(str(form["values"]["AMOUNT"])) == amount,
-                    "VALUES_MISMATCH",
-                )
-                if lines:
-                    bo = models["line"]["name"]
-                    check(form["grids"] == [bo], "WRONG_GRID")
-                    args = dict(taskInstanceId=tid, boName=bo)
-                    if not index and not self.state.get("linesSaved"):
-                        self.begin("detail.exercise")
-                        await fill_grid(c, args, lines)
-                        self.finish(linesSaved=True)
-                    else:
-                        await grid_check(c, args, lines, bool(index))
+                iid = record["iid"]
+
+                async def state():
+                    return await sub(
+                        "process.status.get",
+                        processInstanceId=iid,
+                        includeComments=True,
+                        includeMyTaskHistory=batch,
+                        variableNames=[MARK, "DELIVERY_LINES"] if lines else [MARK],
+                    )
+
+                async def inbox(c):
+                    return (await c("task.list.mine", processInstanceId=iid))["items"]
+
+                for index, c in enumerate([sub] + [rev] * (len(human) - 1)):
+                    st = await state()
+                    check(
+                        st["processDefinitionId"] == pid
+                        and st["businessKey"] == number
+                        and not st["exception"],
+                        "WRONG_INSTANCE",
+                    )
+                    if st["ended"]:
+                        break
+                    check(write, "TEST_IN_PROGRESS")
+                    if st["commentCount"] > index:
+                        continue
+                    tasks = await inbox(c)
+                    check(
+                        len(tasks) == len(st["tasks"]) == st["activeTaskCount"] == 1
+                        and st["commentCount"] == index
+                        and tasks[0]["activityDefinitionId"] == human[index]["id"]
+                        and not await inbox(sub if index else rev),
+                        "TASK_MISMATCH",
+                    )
+                    tid = tasks[0]["taskInstanceId"]
+                    check(tid == st["tasks"][0]["taskInstanceId"], "TASK_CHANGED")
+                    form = await c("form.runtime.get", taskInstanceId=tid)
+                    check(
+                        form["formDefId"] == fid and form["readonly"] == bool(index), "FORM_ACCESS_MISMATCH"
+                    )
+                    if index == 0 and form["isCreate"]:
+                        self.begin("form.runtime.save")
+                        result = await c(
+                            "form.runtime.save",
+                            taskInstanceId=tid,
+                            revision=form["revision"],
+                            values={"DOC_NO": number, "AMOUNT": float(amount)},
+                        )
+                        check(result["saved"], "SAVE_UNCONFIRMED")
+                        form = await c("form.runtime.get", taskInstanceId=tid)
+                        self.finish()
+                    check(
+                        not form["isCreate"]
+                        and form["values"]["DOC_NO"] == number
+                        and Decimal(str(form["values"]["AMOUNT"])) == amount,
+                        "VALUES_MISMATCH",
+                    )
+                    if lines:
+                        bo = models["line"]["name"]
+                        check(form["grids"] == [bo], "WRONG_GRID")
+                        args = dict(taskInstanceId=tid, boName=bo)
+                        if not index and not record.get("linesSaved"):
+                            self.begin("detail.exercise")
+                            await fill_grid(c, args, lines)
+                            record["linesSaved"] = True
+                            self.finish()
+                        else:
+                            await grid_check(c, args, lines, bool(index))
+                        if index:
+                            check(
+                                st["variables"].get("DELIVERY_LINES") == f"{len(lines)}|{amount:.2f}",
+                                "SUBMISSION_TOTAL_MISMATCH",
+                            )
                     if index:
                         check(
-                            st["variables"].get("DELIVERY_LINES") == f"{len(lines)}|{amount:.2f}",
-                            "SUBMISSION_TOTAL_MISMATCH",
+                            st["variables"].get(MARK) == iid and not any(form["editable"].values()),
+                            "EVENT_OR_PERMISSION_MISMATCH",
                         )
-                if index:
+                    check_ledger(await ledger(), completed)
                     check(
-                        st["variables"].get(MARK) == iid and not any(form["editable"].values()),
-                        "EVENT_OR_PERMISSION_MISMATCH",
+                        [x["taskInstanceId"] for x in await inbox(c)] == [tid], "STALE_TASK",
                     )
+                    self.begin("task.complete:" + str(index))
+                    result = await c("task.complete", taskInstanceId=tid, comment=case["comments"][index])
+                    check(result["processInstanceId"] == iid, "COMPLETE_UNCONFIRMED")
+                    self.finish()
+                final = await state()
                 check(
-                    (await ledger())["total"] == 0
-                    and [x["taskInstanceId"] for x in await inbox(c)] == [tid],
-                    "STALE_TASK",
+                    final["ended"]
+                    and final["controlState"] == "end"
+                    and not final["exception"]
+                    and not final["activeTaskCount"]
+                    and not final["tasks"]
+                    and not await inbox(sub)
+                    and not await inbox(rev),
+                    "NOT_FINISHED",
                 )
-                self.begin("task.complete:" + str(index))
-                result = await c("task.complete", taskInstanceId=tid, comment=case["comments"][index])
-                check(result["processInstanceId"] == iid, "COMPLETE_UNCONFIRMED")
-                self.finish()
-            final = await state()
-            check(
-                final["ended"]
-                and final["controlState"] == "end"
-                and not final["exception"]
-                and not final["activeTaskCount"]
-                and not final["tasks"]
-                and not await inbox(sub)
-                and not await inbox(rev),
-                "NOT_FINISHED",
-            )
-            check(final["variables"].get(MARK) == iid, "EVENT_NOT_OBSERVED")
-            expected = {
-                (node["title"], user, comment)
-                for node, user, comment in zip(
-                    human, [users["submitter"], users["reviewer"]], case["comments"]
-                )
-            }
-            check(
-                final["commentCount"] == len(final["comments"]) == 2
-                and not final["commentsTruncated"]
-                and {(i["activityName"], i["createUser"], i["message"]) for i in final["comments"]}
-                == expected,
-                "COMMENTS_MISMATCH",
-            )
-            report = await ledger()
-            items = report["items"]
-            check(
-                report["total"] == len(items) == 1
-                and items[0]["DOC_NO"] == number
-                and Decimal(str(items[0]["AMOUNT"])) == amount
-                and all(Decimal(str(report["totals"]["AMOUNT"][k])) == amount for k in ["sum", "total"]),
-                "LEDGER_MISMATCH",
-            )
-            report = dict(status="VERIFIED", comments=2, pending=0, event=True, amount=str(amount), rows=1)
-            if lines:
+                check(final["variables"].get(MARK) == iid, "EVENT_NOT_OBSERVED")
+                expected = {
+                    (node["title"], user, comment)
+                    for node, user, comment in zip(
+                        human,
+                        [users["submitter"]] + [users["reviewer"]] * (len(human) - 1),
+                        case["comments"],
+                    )
+                }
                 check(
-                    final["variables"].get("DELIVERY_LINES") == f"{len(lines)}|{amount:.2f}",
-                    "FINAL_TOTAL_MISMATCH",
+                    final["commentCount"] == len(final["comments"]) == len(human)
+                    and not final["commentsTruncated"]
+                    and {(i["activityName"], i["createUser"], i["message"]) for i in final["comments"]}
+                    == expected,
+                    "COMMENTS_MISMATCH",
                 )
-                report["validatedLines"] = len(lines)
+                if batch:
+                    ids = {i["activityName"]: i["taskInstanceId"] for i in final["comments"]}
+                    check_history(final, human[:1], ids)
+                    history = await rev(
+                        "process.status.get", processInstanceId=iid, includeMyTaskHistory=True
+                    )
+                    check_history(history, human[1:], ids)
+                report = dict(
+                    status="VERIFIED",
+                    comments=len(human),
+                    pending=0,
+                    event=True,
+                    amount=str(amount),
+                    rows=1,
+                )
+                if lines:
+                    check(
+                        final["variables"].get("DELIVERY_LINES") == f"{len(lines)}|{amount:.2f}",
+                        "FINAL_TOTAL_MISMATCH",
+                    )
+                    report["validatedLines"] = len(lines)
+                completed[number] = amount
+                if batch:
+                    report["route"] = case["route"]
+                reports.append(report)
+            check_ledger(await ledger(), completed)
+            if batch:
+                report = dict(
+                    status="VERIFIED",
+                    rows=len(cases),
+                    amount=str(sum(completed.values())),
+                    comments=sum(r["comments"] for r in reports),
+                    pending=0,
+                    routes=[r["route"] for r in reports],
+                )
             if record_only:
                 report.update(
                     status="RECORD_ONLY",
@@ -965,10 +1119,11 @@ class Project:
 
 
 async def execute(args):
+    check(args.limits is None or args.action == "init", "LIMITS_ONLY_AT_INIT")
     if args.action == "templates":
         return TEMPLATES
     if args.action == "init":
-        return initialize(args.project, args.app, args.name, args.template)
+        return initialize(args.project, args.app, args.name, args.template, args.limits)
     instance = f.target()
     f.select_build(instance[0])
     f.verify_files(instance[0], f.package())
@@ -1045,6 +1200,7 @@ def main():
     parser.add_argument("--project", type=Path, default=Path.cwd())
     parser.add_argument("--app")
     parser.add_argument("--name")
+    parser.add_argument("--limits", type=int, nargs=2, metavar=("LOW", "HIGH"))
     parser.add_argument("--template", choices=TEMPLATES, default="simple")
     parser.add_argument("--team")
     parser.add_argument("--category", default="用户")

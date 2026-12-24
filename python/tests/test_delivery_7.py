@@ -209,3 +209,86 @@ class DeliveryTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(d.drift(state, actual, state["processSections"]), {"process": ["checksum"]})
         self.assertEqual(state["baseline"]["process"], "old")
+
+    def test_amount_tier_routes(self):
+        spec = d.example(self.app, "采购", "amount-tiers")
+        process = spec["models"]["process"]["content"]
+        nodes = list(d.all_tasks(process))
+        self.assertEqual(len(nodes), 7)
+        self.assertEqual(len(d.listeners(process)), 8)
+        self.assertTrue(all(t["formPermissions"]["readonly"] for t in nodes[1:]))
+        cases = d.fixtures(spec["acceptance"], True, nodes)
+        self.assertEqual([c["amount"] for c in cases], ["5000.00", "5000.01", "50000.00", "50000.01"])
+        self.assertEqual([len(c["route"]) for c in cases], [2, 3, 3, 4])
+        paths = nodes[0]["branch"]["paths"]
+        self.assertEqual(
+            [(p["condition"]["op"], p["condition"]["value"]) for p in paths[:2]],
+            [("<=", "5000"), (">", "50000")],
+        )
+        self.assertTrue(paths[2]["default"])
+        for c, index in zip(cases, [0, 2, 2, 1]):
+            self.assertEqual(c["route"][1:], [t["title"] for t in paths[index]["tasks"]])
+        cases[1]["number"] = cases[0]["number"]
+        with self.assertRaisesRegex(d.f.Stop, "INVALID_FIXTURE"):
+            d.fixtures(spec["acceptance"], True, nodes)
+
+    def test_missing_tier_and_invalid_comment(self):
+        spec = d.example(self.app, "采购", "amount-tiers")
+        nodes = list(d.all_tasks(spec["models"]["process"]["content"]))
+        plan = spec["acceptance"]
+        plan["cases"].pop()
+        with self.assertRaisesRegex(d.f.Stop, "UNCOVERED_NODE"):
+            d.fixtures(plan, True, nodes)
+        plan["cases"][0]["comments"].pop()
+        with self.assertRaisesRegex(d.f.Stop, "INVALID_COMMENTS"):
+            d.fixtures(plan, True, nodes)
+
+    def test_batch_ledger(self):
+        expected = {"A": d.Decimal("0.10"), "B": d.Decimal("0.20")}
+        report = dict(
+            items=[dict(DOC_NO="B", AMOUNT=0.20), dict(DOC_NO="A", AMOUNT=0.10)],
+            total=2,
+            totals={"AMOUNT": dict(sum=0.3, total="0.30")},
+        )
+        d.check_ledger(report, expected)
+        report["totals"]["AMOUNT"]["total"] = "0.31"
+        with self.assertRaisesRegex(d.f.Stop, "LEDGER_TOTAL_MISMATCH"):
+            d.check_ledger(report, expected)
+        report["items"][0]["DOC_NO"] = "A"
+        with self.assertRaisesRegex(d.f.Stop, "LEDGER_MISMATCH"):
+            d.check_ledger(report, expected)
+
+    def test_custom_boundaries(self):
+        spec = d.example(self.app, "采购", "amount-tiers", [1, 2])
+        rows = spec["acceptance"]["cases"]
+        self.assertEqual([r["amount"] for r in rows], ["1.00", "1.01", "2.00", "2.01"])
+        for row in rows:
+            self.assertEqual(len(d.fixture_lines(row)), 2)
+        for pair in [(0, 1), (1, 1), (3, 2), (5, 10 ** 10)]:
+            with self.assertRaisesRegex(d.f.Stop, "INVALID_LIMITS"):
+                d.example(self.app, "采购", "amount-tiers", pair)
+        with self.assertRaisesRegex(d.f.Stop, "LIMITS_REQUIRE_TIERS"):
+            d.example(self.app, "采购", "simple", (1, 2))
+
+    def test_actual_task_order(self):
+        nodes = [dict(id="A", title="部门"), dict(id="B", title="财务")]
+        ids = {"部门": "a", "财务": "b"}
+        history = dict(
+            myTaskHistoryTruncated=False,
+            myTaskHistory=[
+                dict(
+                    controlState="complete",
+                    endTime="done",
+                    activityDefinitionId=n["id"],
+                    taskInstanceId=ids[n["title"]],
+                )
+                for n in reversed(nodes)
+            ],
+        )
+        d.check_history(history, nodes, ids)
+        history["myTaskHistory"].reverse()
+        with self.assertRaisesRegex(d.f.Stop, "ROUTE_HISTORY_MISMATCH"):
+            d.check_history(history, nodes, ids)
+        history["myTaskHistoryTruncated"] = True
+        with self.assertRaisesRegex(d.f.Stop, "INCOMPLETE_HISTORY"):
+            d.check_history(history, nodes, ids)
