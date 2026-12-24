@@ -193,3 +193,19 @@ class DeliveryTests(IsolatedAsyncioTestCase):
         number = self.project.spec["acceptance"]["number"]
         self.assertNotEqual(number, d.example(self.app + "2", "测试")["acceptance"]["number"])
         self.assertEqual(number, d.example(self.app, "改名", "master-detail")["acceptance"]["number"])
+
+    async def test_record_only_cannot_write(self):
+        with self.assertRaisesRegex(d.f.Stop, "READ_ONLY_ACTION"):
+            await self.project.acceptance(True, record_only=True)
+
+    def test_drift_keeps_original_checksum(self):
+        state = dict(
+            baseline={"process": "old", "bo": "fixed"},
+            processSections={"process": {"page": "a", "elements": "b"}},
+        )
+        actual = dict(process="new", bo="fixed")
+        self.assertEqual(
+            d.drift(state, actual, {"process": {"page": "a", "elements": "c"}}), {"process": ["elements"]}
+        )
+        self.assertEqual(d.drift(state, actual, state["processSections"]), {"process": ["checksum"]})
+        self.assertEqual(state["baseline"]["process"], "old")

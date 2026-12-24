@@ -360,6 +360,18 @@ async def fill_grid(call, args, lines):
     await grid_check(call, args, lines, False)
 
 
+def drift(state, current, sections):
+    before = state["baseline"]
+    result = {}
+    for key in sorted(set(before) | set(current)):
+        if before.get(key) != current.get(key):
+            previous = state.get("processSections", {}).get(key, {})
+            result[key] = [k for k, v in previous.items() if sections.get(key, {}).get(k) != v] or [
+                "checksum"
+            ]
+    return result
+
+
 class Project:
     def __init__(self, folder, instance):
         self.folder = folder
@@ -524,16 +536,26 @@ class Project:
         report = await self.audit(call)
         # Designer saves can legitimately update the BO before the whole model set is ready.
         if not self.state.get("baseline"):
-            self.finish(baseline=await self.snapshot(call))
+            sections = {}
+            baseline = await self.snapshot(call, sections)
+            self.finish(baseline=baseline, processSections=sections)
         return report
 
-    async def snapshot(self, call):
-        return {
-            k: (await call("model.discover", modelType=v["type"], modelId=v["id"]))["checksum"]
-            for k, v in self.state["models"].items()
-        }
+    async def snapshot(self, call, sections):
+        checksums = {}
+        for key, entry in self.state["models"].items():
+            result = await call("model.discover", modelType=entry["type"], modelId=entry["id"])
+            checksums[key] = result["checksum"]
+            if entry["type"] == "PROCESS":
+                sections[key] = {
+                    name: hashlib.sha256(
+                        json.dumps(result["content"].get(name), ensure_ascii=False).encode()
+                    ).hexdigest()
+                    for name in ("processName", "processProperties", "processDocument", "elements", "page")
+                }
+        return checksums
 
-    async def audit(self, call):
+    async def audit(self, call, *, record_only=False):
         live = await inventory(call, self.app)
         if not self.state.get("pending"):
             for kind in TYPES:
@@ -557,7 +579,17 @@ class Project:
                     "EVENT_BINDING_MISMATCH",
                 )
         if self.state.get("baseline"):
-            check(await self.snapshot(call) == self.state["baseline"], "MODEL_DRIFT")
+            sections = {}
+            current = await self.snapshot(call, sections)
+            differences = drift(self.state, current, sections)
+            if differences:
+                if (
+                    record_only
+                    and set(differences) == {"process"}
+                    and self.state["models"]["process"]["type"] == "PROCESS"
+                ):
+                    return dict(status="MODEL_DRIFT", differences=differences)
+                raise f.Stop("MODEL_DRIFT " + json.dumps(differences))
         return dict(
             status="CHECKED", models={k: len(v) for k, v in live.items()}, pending=self.state.get("pending")
         )
@@ -729,7 +761,8 @@ class Project:
         self.finish(grant=[pid, gid])
         return dict(status="GRANTED", group=name)
 
-    async def acceptance(self, write):
+    async def acceptance(self, write, *, record_only=False):
+        check(not (write and record_only), "READ_ONLY_ACTION")
         check(
             self.state.get("deployed") == self.state.get("jar") and self.state.get("grant"),
             "DEPLOY_AND_GRANT_FIRST",
@@ -756,7 +789,7 @@ class Project:
             len(case["comments"]) == 2 and all(str(v).strip() for v in case["comments"]), "INVALID_COMMENTS"
         )
         async with connection(self.instance, "model") as (m, _):
-            await self.audit(m)
+            audit = await self.audit(m, record_only=record_only)
             graph = await m("process.describe", processDefId=pid)
             human = [n for n in graph["nodes"] if n["type"] == "userTask"]
             check(
@@ -922,6 +955,12 @@ class Project:
                     "FINAL_TOTAL_MISMATCH",
                 )
                 report["validatedLines"] = len(lines)
+            if record_only:
+                report.update(
+                    status="RECORD_ONLY",
+                    modelStatus=audit["status"],
+                    differences=audit.get("differences", {}),
+                )
             return report
 
 
@@ -957,8 +996,11 @@ async def execute(args):
             async with connection(instance, "model") as (reader, _):
                 await project.audit(reader)
             return project.build(args.gradle)
-        if args.action in ("exercise", "verify"):
-            return await project.acceptance(args.action == "exercise")
+        if args.action in ("exercise", "verify", "verify-record"):
+            check(args.action != "verify-record" or not args.apply, "READ_ONLY_ACTION")
+            return await project.acceptance(
+                args.action == "exercise", record_only=args.action == "verify-record"
+            )
         if args.action in ("models", "audit", "deploy", "grant"):
             async with connection(instance, "model") as (call, client):
                 if args.action == "models":
@@ -997,6 +1039,7 @@ def main():
             "grant",
             "exercise",
             "verify",
+            "verify-record",
         ],
     )
     parser.add_argument("--project", type=Path, default=Path.cwd())
