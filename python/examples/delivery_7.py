@@ -61,11 +61,16 @@ def valid_app(app):
     return app
 
 
-TEMPLATES = {"amount-tiers": "采购金额分级审批", "simple": "单表双人审批", "master-detail": "主子表双人审批，逐行校验金额"}
+TEMPLATES = {
+    "dynamic-purchase": "采购人员字段派单和角色认领",
+    "amount-tiers": "采购金额分级审批",
+    "simple": "单表双人审批",
+    "master-detail": "主子表双人审批，逐行校验金额",
+}
 
 
 def example(app, title, template="simple", limits=None):
-    check(limits is None or template == "amount-tiers", "LIMITS_REQUIRE_TIERS")
+    check(limits is None or template in ("amount-tiers", "dynamic-purchase"), "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
     fields = [
@@ -127,7 +132,7 @@ def example(app, title, template="simple", limits=None):
         ),
     )
 
-    if template in ("master-detail", "amount-tiers"):
+    if template in ("master-detail", "amount-tiers", "dynamic-purchase"):
         detail = [
             dict(name="ITEM_NAME", title="项目", type="TEXT"),
             dict(name="COST", title="金额", type="NUMBER", length="18,2"),
@@ -148,7 +153,7 @@ def example(app, title, template="simple", limits=None):
             dict(ITEM_NAME="交通费", COST="80.00"),
             dict(ITEM_NAME="材料费", COST="43.45"),
         ]
-    if template == "amount-tiers":
+    if template in ("amount-tiers", "dynamic-purchase"):
         low, high = limits if limits is not None else (5000, 50000)
         check(type(low) is int and type(high) is int and 0 < low < high < 10 ** 10, "INVALID_LIMITS")
         freight = Decimal("100.00") if low > 100 else Decimal("0.01")
@@ -194,6 +199,23 @@ def example(app, title, template="simple", limits=None):
                 )
             )
         spec["acceptance"] = dict(process="process", form="form", view="ledger", cases=cases)
+    if template == "dynamic-purchase":
+        field = dict(name="APPROVER", title="指定审核人", type="TEXT", length="128")
+        spec["models"]["bo"]["content"]["fields"] = fields + [field]
+        spec["models"]["form"]["content"]["fields"] = fields + [
+            dict(field, addressPicker=dict(type="user"))
+        ]
+        for task in all_tasks(models["process"]["content"]):
+            task["executionListeners"][0]["clazz"] = app + ".event.RoutePurchase"
+            if task is not submit:
+                task["route"] = (
+                    dict(type="claimRole", roleId="${claim.id}")
+                    if "财务" in task["title"]
+                    else dict(type="formUser", field="APPROVER")
+                )
+        for i, row in enumerate(cases):
+            row["starter"] = "reviewer" if i in (0, 2) else "submitter"
+        spec["dynamicPurchase"] = True
     return spec
 
 
@@ -215,8 +237,10 @@ def initialize(folder, app, title, template="simple", limits=None):
         ("README.md.in", "README.md"),
         ("ignore.in", ".gitignore"),
     ]
-    if template in ("master-detail", "amount-tiers"):
+    if template in ("master-detail", "amount-tiers", "dynamic-purchase"):
         files.append(("ValidateLines.java.in", java / "event/ValidateLines.java"))
+    if template == "dynamic-purchase":
+        files.append(("RoutePurchase.java.in", java / "event/RoutePurchase.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")
@@ -499,6 +523,58 @@ def check_ledger(report, expected):
         )
 
 
+def check_dynamic_routes(spec, nodes, table, role):
+    expected = {t["title"]: t["route"] for t in all_tasks(spec)}
+    check(len(expected) == len(nodes), "ROUTE_COUNT_MISMATCH")
+    for node in nodes:
+        requested = expected.get(node["title"], {})
+        route = node["route"]
+        kind = route["type"]
+        check(
+            kind == requested.get("type") and kind in ("creator", "formUser", "claimRole"),
+            "ROUTE_TYPE_MISMATCH",
+        )
+        if kind == "formUser":
+            check(route.get("formFormSet") == table + ".APPROVER", "WRONG_PERSON_FIELD")
+        if kind == "claimRole":
+            check(route.get("claimRoleId") == role, "WRONG_CLAIM_ROLE")
+
+
+async def shared_claim(project, sub, rev, iid, node, st):
+    check(
+        len(st["tasks"]) == st["activeTaskCount"] == 1
+        and st["tasks"][0]["activityDefinitionId"] == node["id"],
+        "CLAIM_NODE_MISMATCH",
+    )
+    tid = st["tasks"][0]["taskInstanceId"]
+    for call in (sub, rev):
+        data = await call("task.list.mine", processInstanceId=iid, includeClaimable=True)
+        check(data["total"] == len(data["items"]) == 1, "CLAIM_CANDIDATE_MISSING")
+        task = data["items"][0]
+        check(
+            task["taskInstanceId"] == tid
+            and task["activityDefinitionId"] == node["id"]
+            and task["claimable"]
+            and task["claimType"] == 2
+            and task["claimResourceId"] == project.state["claimRole"],
+            "CLAIM_MISMATCH",
+        )
+    project.begin("task.claim")
+    result = await rev("task.claim", taskInstanceId=tid, operation="claim")
+    check(
+        result["verified"]
+        and result["taskInstanceId"] == tid
+        and result["processInstanceId"] == iid
+        and result["operation"] == "claim",
+        "CLAIM_UNCONFIRMED",
+    )
+    check(
+        (await sub("task.list.mine", processInstanceId=iid, includeClaimable=True))["total"] == 0,
+        "CLAIM_STILL_SHARED",
+    )
+    project.finish()
+
+
 class Project:
     def __init__(self, folder, instance):
         self.folder = folder
@@ -544,6 +620,12 @@ class Project:
 
     def bindings(self):
         result = {k + ".uid": v for k, v in self.users().items()}
+        if self.spec.get("dynamicPurchase"):
+            role = self.state.get("claimRole")
+            check(
+                isinstance(role, str) and re.fullmatch("[A-Za-z0-9_-]{1,128}", role), "EXPECTED_CLAIM_ROLE"
+            )
+            result["claim.id"] = role
         for name, row in self.state["models"].items():
             result[name + ".id"] = row["id"]
             if row.get("name"):
@@ -896,6 +978,7 @@ class Project:
         )
         case = self.spec["acceptance"]
         models = self.state["models"]
+        dynamic = self.spec.get("dynamicPurchase", False)
         batch = "cases" in case
         pid = models[case["process"]]["id"]
         fid = models[case["form"]]["id"]
@@ -919,17 +1002,27 @@ class Project:
                 "WRONG_VIEW",
             )
         cases = fixtures(case, "line" in models, human)
+        if dynamic:
+            check(batch and all(row.get("starter") in actors for row in cases), "INVALID_STARTER")
+            check_dynamic_routes(
+                self.spec["models"]["process"]["content"],
+                human,
+                models["bo"]["name"],
+                self.state["claimRole"],
+            )
         async with connection(self.instance, actors["submitter"]) as (sub, _), connection(
             self.instance, actors["reviewer"]
         ) as (rev, _):
             for role, c in [("submitter", sub), ("reviewer", rev)]:
                 identity = await c("process.start.check", processDefId=pid)
                 check(identity["uid"] == users[role], "ACTOR_MISMATCH")
-                if write and role == "submitter":
+                if write and (role == "submitter" or dynamic):
                     check(identity["canStart"] and identity["versionMatched"], "START_DENIED")
 
+            channels = {"submitter": sub, "reviewer": rev}
+
             async def ledger():
-                return await sub("dw.query", dwViewId=view)
+                return await channels["submitter"]("dw.query", dwViewId=view)
 
             nodes = {n["title"]: n for n in human}
             completed = {}
@@ -938,6 +1031,9 @@ class Project:
                 records = self.state.setdefault("records", {})
                 check(set(records) <= set(row["number"] for row in cases), "CASE_SET_CHANGED")
             for case in cases:
+                starter = case["starter"] if dynamic else "submitter"
+                reviewer = "reviewer" if starter == "submitter" else "submitter"
+                sub, rev = channels[starter], channels[reviewer]
                 number = case["number"]
                 amount = Decimal(case["amount"])
                 lines = fixture_lines(case) if "line" in models else []
@@ -952,10 +1048,11 @@ class Project:
                         "instance.start",
                         processDefId=pid,
                         businessKey=number,
+                        **({"variables": {"DELIVERY_PICK": users[reviewer]}} if dynamic else {}),
                         title=self.spec["name"] + "-" + number,
                     )
                     check(
-                        result["starter"] == users["submitter"] and result["versionMatched"],
+                        result["starter"] == users[starter] and result["versionMatched"],
                         "START_UNCONFIRMED",
                     )
                     record["iid"] = result["processInstanceId"]
@@ -968,7 +1065,13 @@ class Project:
                         processInstanceId=iid,
                         includeComments=True,
                         includeMyTaskHistory=batch,
-                        variableNames=[MARK, "DELIVERY_LINES"] if lines else [MARK],
+                        variableNames=(
+                            [MARK, "DELIVERY_LINES", "DELIVERY_PICK", "DELIVERY_ASSIGNED"]
+                            if dynamic
+                            else [MARK, "DELIVERY_LINES"]
+                            if lines
+                            else [MARK]
+                        ),
                     )
 
                 async def inbox(c):
@@ -987,6 +1090,21 @@ class Project:
                     check(write, "TEST_IN_PROGRESS")
                     if st["commentCount"] > index:
                         continue
+                    if dynamic and index:
+                        check(
+                            st["variables"].get("DELIVERY_ASSIGNED")
+                            == st["variables"].get("DELIVERY_PICK")
+                            == users[reviewer],
+                            "PICK_MISMATCH",
+                        )
+                        if human[index]["route"]["type"] == "claimRole" and not await inbox(c):
+                            check(st["commentCount"] == index, "UNEXPECTED_CLAIM_STAGE")
+                            await shared_claim(self, sub, rev, iid, human[index], st)
+                            st = await state()
+                        check(
+                            len(st["tasks"]) == 1 and st["tasks"][0]["target"] == users[reviewer],
+                            "WRONG_RECIPIENT",
+                        )
                     tasks = await inbox(c)
                     check(
                         len(tasks) == len(st["tasks"]) == st["activeTaskCount"] == 1
@@ -1062,9 +1180,7 @@ class Project:
                 expected = {
                     (node["title"], user, comment)
                     for node, user, comment in zip(
-                        human,
-                        [users["submitter"]] + [users["reviewer"]] * (len(human) - 1),
-                        case["comments"],
+                        human, [users[starter]] + [users[reviewer]] * (len(human) - 1), case["comments"],
                     )
                 }
                 check(
@@ -1074,6 +1190,13 @@ class Project:
                     == expected,
                     "COMMENTS_MISMATCH",
                 )
+                if dynamic:
+                    check(
+                        final["variables"].get("DELIVERY_ASSIGNED")
+                        == final["variables"].get("DELIVERY_PICK")
+                        == users[reviewer],
+                        "FINAL_PICK_MISMATCH",
+                    )
                 if batch:
                     ids = {i["activityName"]: i["taskInstanceId"] for i in final["comments"]}
                     check_history(final, human[:1], ids)
@@ -1109,6 +1232,11 @@ class Project:
                     pending=0,
                     routes=[r["route"] for r in reports],
                 )
+            if dynamic:
+                report["starters"] = [v["starter"] for v in cases]
+                report["roleNodes"] = sum(
+                    nodes[t]["route"]["type"] == "claimRole" for v in cases for t in v["route"]
+                )
             if record_only:
                 report.update(
                     status="RECORD_ONLY",
@@ -1120,6 +1248,7 @@ class Project:
 
 async def execute(args):
     check(args.limits is None or args.action == "init", "LIMITS_ONLY_AT_INIT")
+    check(args.claim_role is None or args.action == "create", "CLAIM_ROLE_ONLY_AT_CREATE")
     if args.action == "templates":
         return TEMPLATES
     if args.action == "init":
@@ -1165,6 +1294,18 @@ async def execute(args):
                     return report
         async with connection(instance, "admin") as (call, client):
             if args.action == "create":
+                check(
+                    not args.claim_role or project.spec.get("dynamicPurchase"),
+                    "CLAIM_ROLE_REQUIRES_DYNAMIC",
+                )
+                if project.spec.get("dynamicPurchase"):
+                    check(
+                        args.claim_role
+                        and re.fullmatch("[A-Za-z0-9_-]{1,128}", args.claim_role)
+                        and project.state.get("claimRole", args.claim_role) == args.claim_role,
+                        "EXPECTED_CLAIM_ROLE",
+                    )
+                    project.state["claimRole"] = args.claim_role
                 return await project.create(call, client, args.team)
             if args.action == "deploy":
                 result = await project.deploy(call)
@@ -1203,6 +1344,7 @@ def main():
     parser.add_argument("--limits", type=int, nargs=2, metavar=("LOW", "HIGH"))
     parser.add_argument("--template", choices=TEMPLATES, default="simple")
     parser.add_argument("--team")
+    parser.add_argument("--claim-role")
     parser.add_argument("--category", default="用户")
     parser.add_argument("--group")
     parser.add_argument("--gradle", default="gradle")

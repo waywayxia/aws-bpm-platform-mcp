@@ -1,0 +1,52 @@
+package @APP@.event;
+
+import com.actionsoft.bpms.bo.engine.BO;
+import com.actionsoft.bpms.bpmn.engine.listener.InterruptListener;
+import com.actionsoft.bpms.bpmn.engine.core.delegate.ProcessExecutionContext;
+import com.actionsoft.exception.BPMNError;
+import com.actionsoft.sdk.local.SDK;
+import java.util.Properties;
+
+/** Two enrolled test users may alternate. Never accept an arbitrary UID from a variable. */
+public final class RoutePurchase extends InterruptListener {
+    @Override public boolean execute(ProcessExecutionContext context) {
+        if (!new ValidateLines().execute(context)) return false;
+        var config = new Properties();
+        try (var in = RoutePurchase.class.getResourceAsStream("/delivery.properties")) {
+            config.load(in);
+        } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
+        var instance = context.getProcessInstance();
+        var first = config.getProperty("submitter.uid");
+        var second = config.getProperty("reviewer.uid");
+        var creator = instance.getCreateUser();
+        var actor = context.getUserContext().getUID();
+        var target = first.equals(creator) ? second : second.equals(creator) ? first : null;
+        if (target == null || creator.equals(target)) throw new BPMNError("INVALID_PAIR", "仅限指定测试人员互审");
+        var org = SDK.getORGAPI();
+        for (String uid : new String[]{creator,target}) {
+            var user = org.getUser(uid);
+            if (user == null || user.isClosed() || !config.getProperty("claim.id").equals(user.getRoleId()))
+                throw new BPMNError("INVALID_ROLE", "请核对测试人员及其认领角色");
+        }
+        var api = SDK.getBOAPI();
+        var table = config.getProperty("bo.name");
+        var main = api.getByProcess(table, instance.getId());
+        var selected = main.getString("APPROVER");
+        if (SDK.getProcessAPI().getVariable(instance,"DELIVERY_RECEIPT") == null) {
+            var requested = SDK.getProcessAPI().getVariable(instance,"DELIVERY_PICK");
+            if (!creator.equals(actor) || (requested != null && !target.equals(requested))
+                    || (selected != null && !selected.isBlank() && !target.equals(selected)))
+                throw new BPMNError("INVALID_PICK", "审核人须为另一位指定测试人员");
+            if (selected == null || selected.isBlank()) {
+                if (!target.equals(requested) || api.update(table,new BO().setId(main.getId()).set("APPROVER",target)) != 1)
+                    throw new BPMNError("MISSING_PICK", "请指定审核人");
+            }
+        } else if (!target.equals(actor)) {
+            throw new BPMNError("WRONG_REVIEWER", "仅允许本单指定的复核人办理");
+        }
+        if (!target.equals(api.getByProcess(table,instance.getId()).getString("APPROVER")))
+            throw new BPMNError("UNCONFIRMED_PICK", "审核人回读不一致");
+        context.setVariable("DELIVERY_ASSIGNED",target);
+        return true;
+    }
+}

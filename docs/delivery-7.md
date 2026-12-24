@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.6 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.7 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
 
 ## 前置条件
 
@@ -22,7 +22,7 @@ delivery7() {
 delivery7 groups --category ''
 delivery7 groups --category 用户
 delivery7 templates
-# 三选一，每个工程只执行一次 init
+# 以下为三种基础用法，每个工程只执行一次 init。动态派单另见下文
 delivery7 init --template master-detail --name 费用报销
 # delivery7 init --name 办公用品申领
 # delivery7 init --template amount-tiers --name 采购分级审批 --limits 5000 50000
@@ -76,6 +76,22 @@ python3 "$project/verify.py" --runtime "$PWD"
 
 `exercise --apply` 真实发起四张单，每张含两行正式明细。各张单号和实例在 `.delivery` 中独立记录。开始下一单前检查台账恰好包含前面已办结的单据，当前未办结单不能出现。`verify` 只读回查每位办理人的任务历史和正式意见，按任务实例 ID 对应意见，按完成顺序核对路径，并比较台账单号、金额及合计。`acceptance.cases` 支持 1 至 10 张不同单号，每条 `route` 为申报起始的 2 至 4 个不同节点，`comments` 与节点逐一对应，整组须覆盖所有人工节点。金额边界和实际任务不符时停止，不能自动替换预期路径或换人代办。
 
+## 采购动态派单与认领
+
+`dynamic-purchase` 沿用金额分级、四张边界单和两名已登记的普通账号。两人都要有启动权，并属于同一个已核对的测试角色。角色 ID 从测试组织创建回执获取。安全组授予启动权限，组织角色用于认领，二者不能混用。本模板不自动修改组织，也不为测试账号赋主管权限。共享待办可能对该角色其他成员可见，优先使用专用测试角色和测试数据。
+
+```bash
+# 使用前文的 delivery7 函数和一个全新的项目目录
+delivery7 init --template dynamic-purchase --name 采购动态派单
+delivery7 create --claim-role "$ROLE_ID" --apply
+# 继续执行 models、build、deploy、grant、exercise、verify
+```
+
+- `create` 将角色绑定保存在项目的本地实例状态，`${claim.id}` 在计划时解析。`acceptance.cases[].starter` 选 `submitter` 或 `reviewer`，另一位负责该单的所有审批。两人交替发起，禁止借用管理员身份。仅限双人互审测试，不能用于多岗位分权。
+- 主表 `APPROVER` 为单选人员控件。业务通道的普通字段保存未开放 `AddressUser`。自动验收发起时传 `DELIVERY_PICK`，申报节点的 [RoutePurchase](../delivery/templates/RoutePurchase.java.in) 先校验明细，再按两个已绑定账号、发起人及角色检查目标 UID，写入空白人员字段后回读。已有选人必须与指定对象一致。审核节点复查办理人和保存的人员字段。`DELIVERY_ASSIGNED` 用于复验。此路径验证变量经节点事件写到 BO 后由 `formUser` 读取，未测试浏览器手动选择或平台直接按变量派单。
+- 部门与总经理节点采用 `formUser`，限定实际主表的 `.APPROVER`。财务采用 `claimRole`。自动认领前分别以两个普通账号查 `includeClaimable=true`，要求同一流程实例、同一节点、同一任务和角色。由本单指定审核人认领后，检查申请人的候选任务消失、办理人唯一、任务归属正确，再提交正式意见。只有认领发生时能检查候选列表，办结后 `verify` 只核对已保存的模型、变量、意见、任务历史和台账。`roleNodes` 表示路径上的角色节点次数。
+- 若角色、办理人或候选任务不符，先核实两人的实际组织角色和候选列表。遇到 `pending` 保留现场，按原任务 ID 回查认领状态，不重发或以后台身份代办。角色认领与部门主管、上级部门主管路由是不同机制。
+
 ## 绑定与保护范围
 
 - 工程内 `event`、`controller`、`job`、`atform`、`service` 平级。应用插件类置于根包。局部节点事件 `SubmissionEvent` 挂在申报节点 `TASK_AFTER_COMPLETE`，只在配置的流程定义下写回 `DELIVERY_RECEIPT`。确认回执等于当前实例 ID，才能进入复核验收。
@@ -85,6 +101,8 @@ python3 "$project/verify.py" --runtime "$PWD"
 - `.delivery/<实例标识>/state.json` 保存应用来源、模型映射、最后计划、构建、验收实例及待确认步骤。每次写入前记录 `pending`。发生超时、应用变动或异常时，先运行 `audit`，按计划、模型、应用、业务键或待办回查真实状态；不自动清除 `pending`，不要盲目重放。锁仅作用于同一工程目录。`build-N/before` 是升级前安装目录副本，不包含数据库。涉及回退时同步核对模型、授权和已有单据。不要直接删除现场应用。
 
 ## 本机验证
+
+动态采购在同一 7.1GA 单节点复用两个普通账号和现有角色，四张单轮换发起。人员字段派单、三个财务共享节点的认领办理、历史任务和意见、4 行台账与 110000.02 元合计通过，流程摘要一致。两人互审仅用于验证路由机制。未验证独立部门主管、上级部门主管、三岗位分权及浏览器操作。[离线事件测试](../python/tests/test_delivery_route_java.py)覆盖空选人、自审、第三人、角色不符和人员字段不一致，未在平台提交这些异常单据。
 
 分级采购按默认门槛完成 5000.00、5000.01、50000.00、50000.01 元四单，各有两行明细。含申报分别经过 2、3、3、4 个人工节点。普通账号的历史任务顺序、12 条正式意见、4 行已办结台账、合计 110000.02 元和零待办均通过。严格复验时模型摘要一致。自定义门槛只覆盖离线生成和测试。
 

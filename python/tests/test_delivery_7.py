@@ -292,3 +292,63 @@ class DeliveryTests(IsolatedAsyncioTestCase):
         history["myTaskHistoryTruncated"] = True
         with self.assertRaisesRegex(d.f.Stop, "INCOMPLETE_HISTORY"):
             d.check_history(history, nodes, ids)
+
+    def test_dynamic_purchase_bindings(self):
+        target = self.root / "动态采购"
+        d.initialize(target, self.app, "采购", "dynamic-purchase")
+        spec = d.read(target / "delivery.json")
+        self.assertTrue(list(target.rglob("RoutePurchase.java")))
+        self.assertEqual(
+            [v["starter"] for v in spec["acceptance"]["cases"]],
+            ["reviewer", "submitter", "reviewer", "submitter"],
+        )
+        self.assertEqual(spec["models"]["form"]["content"]["fields"][-1]["addressPicker"], {"type": "user"})
+        self.assertNotIn("addressPicker", spec["models"]["bo"]["content"]["fields"][-1])
+        process = spec["models"]["process"]["content"]
+        nodes = [
+            dict(
+                title=n["title"],
+                route=dict(type=n["route"]["type"], formFormSet="MAIN.APPROVER", claimRoleId="role"),
+            )
+            for n in d.all_tasks(process)
+        ]
+        d.check_dynamic_routes(process, nodes, "MAIN", "role")
+        with self.assertRaisesRegex(d.f.Stop, "WRONG_PERSON_FIELD"):
+            d.check_dynamic_routes(process, nodes, "OTHER", "role")
+        with self.assertRaisesRegex(d.f.Stop, "WRONG_CLAIM_ROLE"):
+            d.check_dynamic_routes(process, nodes, "MAIN", "other")
+        nodes[-1]["route"]["type"] = "fixedUsers"
+        with self.assertRaisesRegex(d.f.Stop, "ROUTE_TYPE_MISMATCH"):
+            d.check_dynamic_routes(process, nodes, "MAIN", "role")
+
+    async def test_shared_claim_requires_matching_inboxes(self):
+        self.project.state["claimRole"] = "r"
+        task = dict(
+            activityDefinitionId="n", taskInstanceId="t", claimType=2, claimResourceId="r", claimable=True
+        )
+        row = dict(total=1, items=[task])
+        st = dict(tasks=[task], activeTaskCount=1)
+        sub = AsyncMock(return_value=row)
+        rev = AsyncMock(return_value=dict(total=1, items=[dict(task, taskInstanceId="other")]))
+        with self.assertRaisesRegex(d.f.Stop, "CLAIM_MISMATCH"):
+            await d.shared_claim(self.project, sub, rev, "i", dict(id="n"), st)
+        self.assertNotIn("pending", self.project.state)
+        self.assertEqual(rev.await_count, 1)
+
+    async def test_shared_claim_readback(self):
+        self.project.state["claimRole"] = "r"
+        task = dict(
+            activityDefinitionId="n", taskInstanceId="t", claimType=2, claimResourceId="r", claimable=True
+        )
+        row = dict(total=1, items=[task])
+        st = dict(tasks=[task], activeTaskCount=1)
+        sub = AsyncMock(side_effect=[row, dict(total=0)])
+        rev = AsyncMock(
+            side_effect=[
+                row,
+                dict(verified=True, operation="claim", taskInstanceId="t", processInstanceId="i"),
+            ]
+        )
+        await d.shared_claim(self.project, sub, rev, "i", dict(id="n"), st)
+        self.assertNotIn("pending", self.project.state)
+        rev.assert_awaited_with("task.claim", operation="claim", taskInstanceId="t")
