@@ -62,6 +62,7 @@ def valid_app(app):
 
 
 TEMPLATES = {
+    "annual-budget-durable": "可恢复年度预算总分总",
     "annual-budget": "年度预算总分总与信号汇聚",
     "contract-review": "合同并行审查与会签",
     "department-leader": "三级组织主管路由与规则复核",
@@ -84,10 +85,30 @@ def example(app, title, template="simple", limits=None, leader_policy=None):
     check(limits is None or template in ("amount-tiers", "dynamic-purchase"), "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
-    if template == "annual-budget":
+    if template in ("annual-budget", "annual-budget-durable"):
         import budget_7
 
-        return budget_7.template(app, title, name)
+        spec = budget_7.template(app, title, name)
+        if template == "annual-budget-durable":
+            spec["budgetDurable"] = True
+            spec["models"]["reconcile"] = dict(
+                type="BO",
+                content=dict(
+                    appId=app,
+                    categoryName=title,
+                    title=title + "归集任务",
+                    name=name + "R",
+                    fields=[
+                        dict(name="PARENT_ID", title="父实例", type="TEXT"),
+                        dict(name="IDEMPOTENCY_KEY", title="幂等键", type="TEXT"),
+                        dict(name="STATE", title="状态", type="TEXT"),
+                        dict(name="ATTEMPTS", title="尝试次数", type="NUMBER", length="18,0"),
+                        dict(name="LAST_ERROR", title="最后错误", type="TEXT"),
+                        dict(name="UPDATED_AT", title="更新时间", type="TEXT"),
+                    ],
+                ),
+            )
+        return spec
     fields = [
         dict(name="DOC_NO", title="单号", type="TEXT"),
         dict(name="AMOUNT", title="金额", type="NUMBER", length="18,2"),
@@ -369,7 +390,7 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
         files.append(("CheckLeaders.java.in", java / "event/CheckLeaders.java"))
     if template == "contract-review":
         files.append(("ContractVote.java.in", java / "event/ContractVote.java"))
-    if template == "annual-budget":
+    if template in ("annual-budget", "annual-budget-durable"):
         files = [pair for pair in files if pair[0] != "SubmissionEvent.java.in"]
         for cls in ("ValidateBudget", "Dispatch", "ChildEnded", "BudgetRollup"):
             files.append(
@@ -1054,6 +1075,11 @@ class Project:
             )
             values["leader.policy"] = policy
             keys.update(["bo.name", "leader.policy"])
+        if self.spec.get("budgetDurable"):
+            check(
+                re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("reconcile.name", "")), "BAD_RECONCILE_BINDING"
+            )
+            keys.add("reconcile.name")
         if self.spec.get("budget"):
             check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("dept.name", "")), "BAD_TABLE_BINDING")
             keys.add("dept.name")

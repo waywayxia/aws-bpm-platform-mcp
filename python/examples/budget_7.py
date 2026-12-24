@@ -210,6 +210,8 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
     scopes = case["scopes"]
     mapping = manifest(case)
     models = p.state["models"]
+    if p.spec.get("budgetDurable"):
+        require("reconcile" in models, "RECONCILE_MODEL_MISSING")
     users = p.users()
     channels = {A: sub, B: rev}
     number = case["number"]

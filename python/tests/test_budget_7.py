@@ -90,3 +90,15 @@ class BudgetTests(TestCase):
             b.expected_progress([self.case["scopes"][1]]),
             [[0, "0.00", False], [0, "0.00", False], [1, "80000.15", True]],
         )
+
+    def test_durable_template_adds_reconcile_bo(self):
+        spec = d.example(self.app, "预算", "annual-budget-durable")
+        self.assertTrue(spec["budgetDurable"])
+        self.assertIn("reconcile", spec["models"])
+        self.assertEqual(
+            [f["name"] for f in spec["models"]["reconcile"]["content"]["fields"]],
+            ["PARENT_ID", "IDEMPOTENCY_KEY", "STATE", "ATTEMPTS", "LAST_ERROR", "UPDATED_AT"],
+        )
+        self.assertEqual(
+            set(spec["models"]) - {"reconcile"}, set(d.example(self.app, "预算", "annual-budget")["models"])
+        )

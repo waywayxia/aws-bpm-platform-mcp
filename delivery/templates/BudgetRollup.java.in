@@ -4,6 +4,7 @@ import com.actionsoft.bpms.bo.engine.BO;
 import com.actionsoft.bpms.bpmn.engine.model.run.delegate.ProcessInstance;
 import com.actionsoft.exception.BPMNError;
 import com.actionsoft.sdk.local.SDK;
+import com.actionsoft.bpms.server.UserContext;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.concurrent.*;
@@ -17,7 +18,7 @@ public final class BudgetRollup {
         catch(Exception ex){throw new ExceptionInInitializerError(ex);}
     }
     private static final String PLAN=CFG.getProperty("bo.name"), DEPT=CFG.getProperty("dept.name"), LINE=CFG.getProperty("line.name");
-    private static final String P=CFG.getProperty("process.id"), C=CFG.getProperty("child.id"), SIGNAL=CFG.getProperty("budget.signal");
+    private static final String P=CFG.getProperty("process.id"), C=CFG.getProperty("child.id"), SIGNAL=CFG.getProperty("budget.signal"), RECON=CFG.getProperty("reconcile.name","");
     private static final String A=CFG.getProperty("submitter.uid"), B=CFG.getProperty("reviewer.uid");
     private static final Logger LOG=Logger.getLogger(BudgetRollup.class.getName());
     private static final ThreadPoolExecutor WORK=new ThreadPoolExecutor(1,1,15,TimeUnit.SECONDS,
@@ -94,8 +95,21 @@ public final class BudgetRollup {
                 }
                 LOG.warning("预算等待提交超时，请核对订阅和归集状态 "+id);
             }catch(InterruptedException e){Thread.currentThread().interrupt();}
-            catch(Exception e){LOG.log(Level.SEVERE,"预算归集未完成 "+id,e);}
+            catch(Exception e){
+                try { var parent=SDK.getProcessQueryAPI().detailById(id); if(parent!=null)durable(parent,"ROLLUP:"+id,"FAILED",e.getClass().getSimpleName()+":"+e.getMessage()); }
+                catch(Exception ignored) { }
+                LOG.log(Level.SEVERE,"预算归集未完成 "+id,e);
+            }
         });
+    }
+    static void durable(ProcessInstance parent,String key,String state,String error){
+        if(RECON.isBlank())return;
+        var api=SDK.getBOAPI();var row=api.getByProcess(RECON,parent.getId());
+        var next=new BO().set("PARENT_ID",parent.getId()).set("IDEMPOTENCY_KEY",key).set("STATE",state)
+            .set("ATTEMPTS",row==null?1:Integer.parseInt(Objects.toString(row.getString("ATTEMPTS"),"0"))+1)
+            .set("LAST_ERROR",error==null?"":error).set("UPDATED_AT",Long.toString(System.currentTimeMillis()));
+        int result=row==null?api.create(RECON,next,parent,(UserContext)null):api.update(RECON,new BO().setId(row.getId()).set("PARENT_ID",parent.getId()).set("IDEMPOTENCY_KEY",key).set("STATE",state).set("ATTEMPTS",next.getString("ATTEMPTS")).set("LAST_ERROR",next.getString("LAST_ERROR")).set("UPDATED_AT",next.getString("UPDATED_AT")));
+        check(result>0,"持久归集状态未确认");
     }
     static boolean waiting(String id){
         return SDK.getTaskQueryAPI().processInstId(id).activeTask().list().stream().anyMatch(t->
@@ -105,6 +119,7 @@ public final class BudgetRollup {
         var parent=SDK.getProcessQueryAPI().detailById(id);
         if(parent==null || parent.isEnd() || parent.isException())return true;
         if(!waiting(id))return !dispatch;
+        durable(parent,"ROLLUP:"+id,"RUNNING","");
         var row=plan(parent);var api=SDK.getProcessAPI();String manifest=row.getString("SCOPES");
         if(dispatch && api.getVariable(id,"BP_MANIFEST")==null)api.setVariable(id,"BP_MANIFEST",manifest);
         check(manifest.equals(api.getVariable(id,"BP_MANIFEST")),"责任清单已变化");
@@ -132,6 +147,7 @@ public final class BudgetRollup {
         if(done==scopes.size() && waiting(id)){
             SDK.getTaskAPI().signalEventReceived(SIGNAL,id);
             check(!waiting(id),"订阅未消费");
+            durable(parent,"ROLLUP:"+id,"DONE","");
         }
         return true;
     }
