@@ -107,7 +107,12 @@ def decide(flow,accounts,boxes,state,iid):
     require(state['processInstanceId']==iid and state['processDefinitionId']==flow['processDefId'],'WRONG_PROCESS')
     require(not state['exception'],'PROCESS_EXCEPTION')
     active={t['taskInstanceId']:t for t in state['tasks']}
-    require(len(active)==len(state['tasks'])==state['activeTaskCount'],'TASKS_CHANGED')
+    count=state['activeTaskCount']
+    require(type(count) is int and count>=0 and len(active)==len(state['tasks']),'TASKS_CHANGED')
+    # A hidden signal subscription counts as an engine task, but is not a user task.
+    if not state['ended'] and not active and count and not any(boxes.values()):
+        return {'status':'WAITING','engineTaskCount':count,'visibleTaskCount':0}
+    require(len(active)==count,'TASKS_CHANGED')
     require(all(set(box)<=active.keys() for box in boxes.values()),'TASKS_CHANGED')
     if state['ended']:
         require(not active,'TASKS_CHANGED')
@@ -147,6 +152,9 @@ async def route(flow,accounts,reads,iid=None):
     boxes={a:await inbox(read,iid,pid) for a,read in reads.items()}
     state=await reads[flow['starter']]('get_process_status',processInstanceId=iid)
     result=decide(flow,accounts,boxes,state,iid)
+    if result['status']=='WAITING' and result.get('engineTaskCount'):
+        after=await reads[flow['starter']]('get_process_status',processInstanceId=iid)
+        require(decide(flow,accounts,boxes,after,iid)==result,'TASKS_CHANGED')
     if result['status']=='MATCHED':
         alias=result['alias']
         boxes[alias]=await inbox(reads[alias],iid,pid)

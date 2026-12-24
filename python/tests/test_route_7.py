@@ -63,6 +63,18 @@ class RoutingTests(IsolatedAsyncioTestCase):
         self.flow['nodes'].clear()
         with self.assertRaisesRegex(r.RoutingError,'UNMAPPED_NODE'):self.decide()
 
+    def test_hidden_subscription_never_selects_a_user(self):
+        self.state['tasks']=[]
+        with self.assertRaisesRegex(r.RoutingError,'TASKS_CHANGED'):self.decide()
+        self.boxes['two'].clear()
+        self.assertEqual(self.decide(),dict(status='WAITING',engineTaskCount=1,visibleTaskCount=0))
+        self.state['ended']=True
+        with self.assertRaisesRegex(r.RoutingError,'TASKS_CHANGED'):self.decide()
+
+    def test_mixed_engine_and_business_activity_still_stops(self):
+        self.state['activeTaskCount']=2
+        with self.assertRaisesRegex(r.RoutingError,'TASKS_CHANGED'):self.decide()
+
     def test_empty_inbox_is_not_end(self):
         self.boxes['two'].clear()
         with self.assertRaisesRegex(r.RoutingError,'NO_MATCHING_INBOX'):self.decide()
@@ -95,3 +107,22 @@ class RoutingTests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(r.RoutingError,'TASKS_CHANGED'):await r.inbox(read,'i','p')
         read=AsyncMock(side_effect=[dict(items=[self.item],page=1,total=2),dict(items=[self.item],page=2,total=2)])
         with self.assertRaisesRegex(r.RoutingError,'TASKS_CHANGED'):await r.inbox(read,'i','p')
+    async def test_hidden_wait_must_be_stable(self):
+        self.state.update(tasks=[],activeTaskCount=1)
+        for changed in (False,True):
+            after=dict(self.state)
+            if changed:after.update(ended=True,activeTaskCount=0,controlState='end')
+            states=iter([self.state,after])
+            def client(uid):
+                async def read(name,**params):
+                    if name=='check_start_permission':return dict(uid=uid,processDefId='p')
+                    if name=='get_process_status':return next(states)
+                    self.assertEqual(name,'list_my_tasks')
+                    return dict(total=0,page=1,items=[])
+                return read
+            reads={'one':client('a'),'two':client('b')}
+            if changed:
+                with self.assertRaisesRegex(r.RoutingError,'TASKS_CHANGED'):
+                    await r.route(self.flow,self.accounts,reads,'i')
+            else:
+                self.assertEqual((await r.route(self.flow,self.accounts,reads,'i'))['status'],'WAITING')

@@ -64,3 +64,8 @@ python/.venv/bin/python -E -s python/examples/route_7.py --flow expense --instan
 | `NO_MATCHING_INBOX`、`AMBIGUOUS_TASK`、`TASKS_CHANGED`、其他检查错误 | 停止选择，刷新待办及状态；空待办不代表流程结束。 |
 
 匹配结果是短时快照。脚本退出即关闭自己启动的连接。Agent 使用对应连接时必须再次核对本人 UID、待办、节点及任务 ID，特别是业务身份刚更新或待办发生转移时。发起人需有目标实例的读取权限。单账号读取最多 20 页。路由只覆盖登记过的普通身份，不代替服务端授权或集群并发控制。
+
+
+### 引擎有活动项但没有人工待办
+
+7.1GA 总分总实测中，父流程的信号捕获任务计入 `activeTaskCount`，却没有出现在普通账号的 `tasks`。当前源码在实例未结束、无异常、所有映射身份均查不到待办且可见任务为空时，复读状态。稳定时返回 `WAITING` 和 `engineTaskCount`、`visibleTaskCount`。没有推荐账号，不调用提交。状态变化、结束时仍有活动项、可见人工任务与引擎数量不一致时仍停止并返回 `TASKS_CHANGED`。`WAITING` 本身不能判定具体等待原因；需要时由获授权的只读诊断入口核对订阅名与关联范围。已发布 v0.1.3 对该情形仍会返回 `TASKS_CHANGED`。
