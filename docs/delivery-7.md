@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.11 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。没有新增服务端动作。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.12 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -157,13 +157,32 @@ delivery7 models --apply
 
 ## 可恢复年度预算
 
-`init --template annual-budget-durable --name 可恢复年度预算` 在年度预算模板上增加一个归集任务 BO，字段包括 `PARENT_ID`、`IDEMPOTENCY_KEY`、`STATE`、`ATTEMPTS`、`LAST_ERROR` 和 `UPDATED_AT`。`BudgetRollup` 在归集开始写 `RUNNING`，齐套并成功消费父信号后写 `DONE`，异常路径写 `FAILED` 及错误摘要。同一父实例只使用 `ROLLUP:<父实例ID>` 作为幂等键，重试更新原记录，不创建第二条任务记录。
+`init --template annual-budget-durable --name 可恢复年度预算` 在普通年度预算的 9 个模型上增加归集任务 BO。回调按父实例读写 `ROLLUP:<父实例ID>` 记录。`RUNNING` 可持续到最后一项完成，`DONE` 表示已发送并确认消费定向信号，随后还可能有财务和集团任务。异常分支尝试记录 `FAILED`，不能保证数据库故障时一定写入。`ATTEMPTS` 在每次写状态时加一，包含写 `DONE`，不能当作失败重试次数。没有独立调度器、自动续跑或跨 JVM 互斥。
 
-正常业务链与 `annual-budget` 相同。当前验证在本机独立应用 `com.awspaas.user.apps.budgetrecover10` 完成，三个子计划、退回重编、实例级等待和两张台账均通过。归集任务 BO 已随应用安装，Java 事件已加载。发行运行包目前没有通用 BO 业务查询动作，因此 `STATE` 的生产排查仍需通过应用台账、日志或后续专用查询工具读取。该模板已经提供持久状态写入，尚未验证服务停止后的自动恢复作业。
+### 归集任务只读 MCP
 
-## 可恢复归集版本
+v0.1.12 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
 
-`annual-budget-durable` 在年度预算模型之外增加归集任务 BO。每个父实例只写一条 `ROLLUP:<父实例ID>` 任务记录，状态由 `RUNNING`、`DONE` 或 `FAILED` 组成，并保存尝试次数和最后错误摘要。普通 `annual-budget` 仍保持原有 9 个模型。当前本机独立应用 `com.awspaas.user.apps.budgetrecover10` 已完成同一套三子预算、退回重编、信号恢复和两台账验收。MCP 尚未提供通用 BO 查询动作，生产排查需要结合日志、应用台账或后续专用查询接口。服务停止后的自动续跑未验证。
+在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，只发布 `budget_rollup_status`。原 Java MCP 1.0.4 的 50 项工具清单不变。
+
+```bash
+python/.venv/bin/python -E -s python/examples/budget_status_7.py --project "$project" --state FAILED
+python/.venv/bin/python -E -s python/examples/budget_status_7.py --project "$project" --parent-id "$parent"
+python/.venv/bin/python -E -s python/examples/budget_status_7.py --project "$project" --idempotency-key "ROLLUP:$parent"
+python/.venv/bin/python -E -s python/examples/budget_status_7.py --project "$project" --stdio
+```
+
+MCP 参数 `parentId`、`idempotencyKey`、`state` 至少提供一个，多个条件取交集。状态只接受 `RUNNING`、`DONE`、`FAILED`。`limit` 默认 20，范围 1 至 50，按更新时间倒序。`truncated=true` 时仍可能有更早记录，按具体父实例查询。空结果仅表示当前条件没有命中。接口不返回原始错误正文、账号和会话。普通账号不能调用 `${appId}_budget_status`。
+
+| assessment | 处理 |
+|---|---|
+| `ROLLUP_DONE` | 状态为 DONE，已归集数、正常办结子单数和清单数一致，等待订阅已消费。另看 `ended` 区分父流程是否办结。 |
+| `WAITING_FOR_CHILDREN` | 父实例仍有定向订阅，已归集数和当前正常结束数相同，仍有子单未结束。核对未办子单。 |
+| `CHECK_CHILDREN` | 关联、子单状态或完成数不一致。先等待事务提交并复查子单，不立即补发。 |
+| `CHECK_PARENT` | 父状态、等待订阅、错误或计数不符合预期。核对日志及实际活动任务。 |
+| `CHECK_FAILURE` | 已写 FAILED。用错误类型与更新时间定位日志。查询不会触发补偿。 |
+
+本机实测已有一条 DONE，按父 ID、幂等键和状态均命中，`stateWrites=5`，实际正常结束 3 项，归集 3 项，父实例已结束。FAILED 和不匹配组合返回空，普通账号被拒。失败和等待分类用模拟输入测试。严格 `verify` 还要求该父实例命中唯一 DONE 记录、关联匹配且父流程已办结。读取多张表期间可能发生状态变化，人工处置前应再次核对。
 
 ## 绑定与保护范围
 

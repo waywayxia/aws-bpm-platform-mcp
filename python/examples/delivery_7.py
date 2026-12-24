@@ -399,6 +399,8 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
                     java / ("service" if cls == "BudgetRollup" else "event") / (cls + ".java"),
                 )
             )
+    if template == "annual-budget-durable":
+        files.append(("BudgetStatus.java.in", java / "controller/BudgetStatus.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")
@@ -1122,6 +1124,11 @@ class Project:
         jar = self.folder / "build/libs" / (self.app + ".jar")
         with ZipFile(jar) as z:
             check(z.read("delivery.properties") == content.encode() and not z.testzip(), "CONFIG_MISMATCH")
+            if self.spec.get("budgetDurable"):
+                check(
+                    self.app.replace(".", "/") + "/controller/BudgetStatus.class" in z.namelist(),
+                    "MISSING_BUDGET_STATUS",
+                )
             classes = [c for v in self.state["models"].values() for c in v.get("events", [])]
             for cls in classes:
                 check(

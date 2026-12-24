@@ -459,7 +459,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                         taskInstanceId=tid,
                         boName=models["line"]["name"],
                         values=dict(ITEM_NAME=label, COST=float(value)),
-                        **args
+                        **args,
                     )
                     require(out["saved"] and out["created"] == (iteration == 0), "LINE_NOT_SAVED")
                 await check_lines(owner, tid, False)
@@ -543,7 +543,20 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
         == {(r["code"], parent, Decimal(r["amount"])) for r in scopes},
         "DEPT_LEDGER_LINK",
     )
+    status_fields = {}
+    if p.spec.get("budgetDurable"):
+        import budget_status_7 as monitor
+
+        result = await monitor.query(p.folder, monitor.filters(parentId=parent), (p.instance, p.app))
+        require(not result["truncated"] and result["returned"] == 1, "RECONCILE_ROW_MISSING")
+        item = result["items"][0]
+        require(
+            item["assessment"] == "ROLLUP_DONE" and item["ended"] and item["completed"] == len(scopes),
+            "RECONCILE_NOT_DONE",
+        )
+        status_fields = dict(rollup=item["state"], stateWrites=item["stateWrites"])
     return dict(
+        **status_fields,
         status="VERIFIED",
         children=len(scopes),
         amount=str(total),

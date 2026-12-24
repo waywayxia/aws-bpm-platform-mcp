@@ -1,0 +1,91 @@
+package @APP@.controller;
+
+import com.actionsoft.bpms.commons.mvc.view.ResponseObject;
+import com.actionsoft.bpms.server.RequestParams;
+import com.actionsoft.bpms.server.UserContext;
+import com.actionsoft.bpms.server.bind.annotation.Controller;
+import com.actionsoft.bpms.server.bind.annotation.Mapping;
+import com.actionsoft.sdk.local.SDK;
+import java.util.*;
+import java.time.Instant;
+
+/** This application only. No command, SQL, column or table supplied by callers. */
+@Controller
+public final class BudgetStatus {
+    private static final String APP="@APP@";
+    private static final Set<String> STATES=Set.of("RUNNING","DONE","FAILED");
+    private static String error(String code) {
+        return ResponseObject.newErrResponse(code).errorCode(code).toString();
+    }
+    @Mapping(APP+"_budget_status")
+    public String query(UserContext user,RequestParams params) {
+        if(user==null || !SDK.getPermAPI().isSystemAdministrator(user.getUID())) return error("FORBIDDEN");
+        try {
+            String parent=params.get("parentId",""),key=params.get("idempotencyKey",""),state=params.get("state","");
+            String size=params.get("limit","20");
+            if(!size.matches("[1-9]|[1-4][0-9]|50") || (!state.isEmpty() && !STATES.contains(state))) return error("INVALID_FILTER");
+            if(!key.isEmpty()) {
+                if(!key.startsWith("ROLLUP:") || key.length()==7 || (!parent.isEmpty() && !key.equals("ROLLUP:"+parent)))return error("INVALID_FILTER");
+                parent=key.substring(7);
+            }
+            if(parent.isEmpty() ? state.isEmpty() : !parent.matches("[a-zA-Z0-9_-]{1,64}")) return error("INVALID_FILTER");
+            var cfg=new Properties();
+            try(var stream=BudgetStatus.class.getResourceAsStream("/delivery.properties")){cfg.load(stream);}
+            String table=cfg.getProperty("reconcile.name");
+            if(table==null || !table.matches("BO_EU_[A-Z0-9_]+"))return error("NO_RECONCILE_BINDING");
+            int limit=Integer.parseInt(size);
+            var query=SDK.getBOAPI().query(table);
+            if(!parent.isEmpty())query.bindId(parent);
+            if(!state.isEmpty())query.addQuery("STATE =",state);
+            var rows=query.orderByUpdated().desc().listPage(0,limit+1);
+            var items=new ArrayList<Map<String,Object>>();
+            for(var row:rows){
+                if(items.size()==limit)break;
+                String id=row.getString("PARENT_ID"),status=row.getString("STATE"),k=row.getString("IDEMPOTENCY_KEY");
+                if(!id.equals(row.getBindId()) || !k.equals("ROLLUP:"+id) || !STATES.contains(status)
+                    || (!parent.isEmpty()&&!parent.equals(id)) || (!state.isEmpty()&&!state.equals(status)))return error("RECORD_MISMATCH");
+                var pi=SDK.getProcessQueryAPI().detailById(id);
+                if(pi==null || !cfg.getProperty("process.id").equals(pi.getProcessDefId()))return error("WRONG_PARENT");
+                var item=new LinkedHashMap<String,Object>();
+                item.put("parentId",id);item.put("idempotencyKey",k);item.put("state",status);
+                item.put("stateWrites",new java.math.BigDecimal(row.getString("ATTEMPTS")).intValueExact());
+                item.put("updatedAt",Instant.ofEpochMilli(Long.parseLong(row.getString("UPDATED_AT"))).toString());
+                String err=Objects.toString(row.getString("LAST_ERROR"),"");
+                String type=err.split(":",2)[0];
+                item.put("errorType",err.isBlank()?"":type.matches("[A-Za-z][A-Za-z0-9]{0,48}(Exception|Error)")?type:"REDACTED");
+                item.put("ended",pi.isEnd());item.put("exception",pi.isException());
+                item.put("waiting",SDK.getTaskQueryAPI().processInstId(id).activeTask().list().stream().anyMatch(t->
+                    "catchEvent".equals(t.getActivityType()) && "signal".equals(t.getExt1()) && cfg.getProperty("budget.signal").equals(t.getExt2()) && id.equals(t.getExt3())));
+                var api=SDK.getProcessAPI();
+                String manifest=Objects.toString(api.getVariable(id,"BP_MANIFEST"),"");
+                item.put("expected",manifest.isBlank()?0:manifest.split(",",-1).length);
+                item.put("completed",Integer.parseInt(Objects.toString(api.getVariable(id,"BP_DONE"),"0")));
+                int finished=0;
+                boolean consistent=!manifest.isBlank();
+                String[] scopes=manifest.split(",",-1);
+                if(scopes.length>8)throw new IllegalArgumentException();
+                var codes=new HashSet<String>();
+                for(String scope:scopes) {
+                    String code=scope.split(":",-1)[0];
+                    if(!code.matches("[A-Z][A-Z0-9_]{0,9}") || !codes.add(code)){consistent=false;break;}
+                    Object childId=api.getVariable(id,"BP_CHILD_"+code);
+                    if(!(childId instanceof String cid) || cid.isBlank()){consistent=false;continue;}
+                    var child=SDK.getProcessQueryAPI().detailById(cid);
+                    if(child==null || !cfg.getProperty("child.id").equals(child.getProcessDefId())
+                        || !("PLAN7:"+id+":"+code).equals(child.getProcessBusinessKey())
+                        || !child.isStart() || child.isException()) {consistent=false;continue;}
+                    if(child.isEnd()) {
+                        if("end".equals(child.getControlState()))finished++;
+                        else consistent=false;
+                    }
+                }
+                item.put("finishedChildren",finished);
+                item.put("linksValid",consistent);
+                items.add(item);
+            }
+            var response=ResponseObject.newOkResponse();
+            response.setData(Map.of("appId",APP,"items",items,"truncated",rows.size()>limit));
+            return response.toString();
+        } catch(Exception e){return error("BUDGET_READ_FAILED");}
+    }
+}

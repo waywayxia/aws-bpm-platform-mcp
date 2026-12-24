@@ -27,10 +27,10 @@ def build(out):
             with ZipFile(out/'aws-bpm-mcpserver-1.0.4.zip','w') as app:
                 app.writestr(ZipInfo(FILE), file.read_bytes(), compress_type=ZIP_DEFLATED)
         files.add(file)
-    wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.11-py3-none-any.whl'
+    wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.12-py3-none-any.whl'
     shutil.copyfile(wheel,out/wheel.name)
     files.add(wheel)
-    with ZipFile(out/'aws-bpm-platform-mcp-7.1ga-macos-v0.1.11.zip','w') as bundle:
+    with ZipFile(out/'aws-bpm-platform-mcp-7.1ga-macos-v0.1.12.zip','w') as bundle:
         for path in sorted(files):
             if path.is_symlink() or not path.is_file() or path.suffix not in {'.md','.command','.py','.json','.lock','.toml','.app','.whl','.in'}:
                 raise ValueError('Unexpected runtime file')
