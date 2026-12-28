@@ -1,0 +1,39 @@
+package @APP@.service;
+
+import com.actionsoft.sdk.local.SDK;
+import java.util.*;
+import static @APP@.service.BudgetRollup.check;
+
+/** Canonical responsibility snapshot. Only the bound parent grid supplies routing data. */
+final class PlanRoster {
+    private static String person(String uid) {
+        check(uid!=null && uid.matches("[A-Za-z0-9_.-]{1,80}"),"账号格式错误");
+        var user=SDK.getORGAPI().getUser(uid);
+        check(user!=null && !user.isClosed() && uid.equals(user.getUID())
+            && !SDK.getPermAPI().isSystemAdministrator(uid),"请选择有效普通账号");
+        return user.getDepartmentId();
+    }
+    private static String company(String id) {
+        check(id!=null && id.matches("[A-Za-z0-9_-]{1,128}"),"请选择有效部门");
+        var d=SDK.getORGAPI().getDepartmentById(id);
+        check(d!=null && !d.isClosed() && d.isValid() && d.getCompanyId()!=null && !d.getCompanyId().isBlank(),"部门无效");
+        return d.getCompanyId();
+    }
+    static String read(String table,String id,String creator) {
+        var rows=SDK.getBOAPI().query(table).bindId(id).listPage(0,9);
+        check(!rows.isEmpty() && rows.size()<=8,"请填写一至八行责任清单");
+        var result=new TreeMap<String,String>();
+        String company=company(person(creator));
+        for(var row:rows){
+            String code=row.getString("SCOPE_KEY"),title=row.getString("SCOPE_TITLE");
+            String owner=row.getString("OWNER_UID"),reviewer=row.getString("CHECK_UID");
+            check(code!=null && code.matches("[A-Z][A-Z0-9_]{0,9}") && !result.containsKey(code),"范围编码错误或重复");
+            check(title!=null && title.matches("[一-鿿A-Za-z0-9_-]{1,16}"),"范围名称错误");
+            String dept=person(owner),selected=Objects.toString(row.getString("RESP_DEPT"),"");
+            check(company.equals(company(dept)) && company.equals(company(person(reviewer))) && !owner.equalsIgnoreCase(reviewer),"要求同公司且不能自审");
+            check(selected.isBlank() || selected.equals(dept),"责任部门与负责人主部门不符");
+            result.put(code,String.join(":",code,title,owner,reviewer,dept));
+        }
+        return String.join(",",result.values());
+    }
+}

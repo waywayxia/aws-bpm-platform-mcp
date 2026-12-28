@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.15 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.16 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -161,7 +161,7 @@ delivery7 models --apply
 
 ### 归集任务只读 MCP
 
-v0.1.15 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
+v0.1.16 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
 
 在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，发布 `budget_rollup_status` 和 `budget_rollup_scan`。原 Java MCP 1.0.4 的 50 项工具清单不变。
 
@@ -248,3 +248,15 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 - 必填 number（1–36 位大写字母、数字、短横线）、year（20xx）、scopes（1–8 个，编码唯一，责任清单合计不超过 120 字符）。范围填 code、name、owner、lines。owner 取 submitter 或 reviewer，对方复核。actors 可映射到两个不同的普通账号别名，默认同名。总计划由 submitter 下发和确认，reviewer 汇审。
 - 每个范围的验收数据填 1–10 行，item 在范围内唯一，value 是两位小数的正数字符串。draft 可指定退回前的初稿值，退回前后小计须不同。小计最多 12 位整数。归集依赖正常办结的子单，明细改变后复核并重算，齐套时按父实例发送中断信号。
 - scopeTitle、itemTitle、metric、reviewTitle、confirmTitle 设置显示名。只支持单个数值求和，沿用 COST 和 AMOUNT 物理字段。范围和明细是验收输入，人工下发的范围取实际表单责任清单。复用[等待与台账验收](../python/examples/budget_7.py)、[巡检](#预算只读巡检)和单计划补偿。
+
+## 责任子表动态派单
+
+7.1GA 新建独立工程时可用[责任子表模板](../python/examples/roster_7.py)。
+
+    python/.venv/bin/python -E -s python/examples/delivery_7.py init --template plan-roster --plan docs/purchase-plan.json --name 动态责任计划 --app com.awspaas.user.apps.rosterexample --project "$project"
+
+沿用上节交付步骤。两个计划模板都会给新建工程的验收单号追加应用摘要，避免跨应用业务键重复。既有工程保留原编号。
+
+1. 父单新增责任行，填唯一范围编码和名称。在上方选部门、负责人、复核人，输入已有范围编码并移出焦点，核对目标行再保存。选择器用于辅助录入。派单读取绑定父实例的责任表，直接填账号且留空部门时使用负责人主部门。
+2. [服务端](../delivery/templates/PlanRoster.java.in)按编码排序，检查 1 至 8 行、同公司有效普通用户、负责人主部门、禁止自审。负责人需有子流程启动权。父计划由配置的 submitter 下发，汇审由 reviewer 办理。下发时冻结 BP_MANIFEST，子单编制、归集和补偿均重新核对。汇审和确认阶段的责任行只读。
+3. 自动验收直接填普通列，两个账号交叉复核，有余量时插入后删除临时行。平台实测两行派两单。主表选择器和 blur 事件已回读，脚本用模拟表单测试。真实页面选人、第三人复核及移动端尚待验证。

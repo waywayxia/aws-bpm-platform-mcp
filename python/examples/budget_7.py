@@ -138,7 +138,7 @@ def manifest(case):
     rows = case["scopes"]
     require(
         1 <= len(rows) <= 8
-        and re.fullmatch("[A-Z0-9-]{1,36}", case["number"])
+        and re.fullmatch("[A-Z0-9-]{1,48}", case["number"])
         and re.fullmatch("20[0-9]{2}", case["year"]),
         "BAD_PLAN",
     )
@@ -234,6 +234,15 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
     if p.spec.get("budgetDurable"):
         require("reconcile" in models, "RECONCILE_MODEL_MISSING")
     users = p.users()
+    roster = p.spec.get("roster", False)
+    if roster:
+        import roster_7
+
+        expected_rows = roster_7.records(scopes, users)
+
+    def same_manifest(value):
+        return roster_7.matches(value or "", expected_rows) if roster else value == mapping
+
     channels = {A: sub, B: rev}
     number = case["number"]
     year = case["year"]
@@ -358,9 +367,12 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
     if "issue" not in steps:
         tid, form = await active(parent, A, A, issue, False)
         require(form["isCreate"], "PLAN_ALREADY_EDITED")
-        await save(
-            A, tid, form, dict(PLAN_NO=number, BUD_YEAR=year, SCOPES=mapping, FINISHED_N=0, AMOUNT=0)
-        )
+        data = dict(PLAN_NO=number, BUD_YEAR=year, FINISHED_N=0, AMOUNT=0)
+        if not roster:
+            data["SCOPES"] = mapping
+        await save(A, tid, form, data)
+        if roster:
+            await roster_7.grid(p, sub, tid, expected_rows, True)
         await submit("issue", parent, A, tid, "提交", issue_message)
 
     async def snapshot(count, total):
@@ -372,7 +384,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                 break
             await asyncio.sleep(0.4)
         require(
-            v.get("BP_MANIFEST") == mapping
+            same_manifest(v.get("BP_MANIFEST"))
             and v.get("BP_DONE") == str(count)
             and Decimal(str(v["BP_TOTAL"])) == total
             and not st["ended"]
@@ -539,6 +551,8 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                 and Decimal(str(f["values"]["FINISHED_N"])) == len(scopes),
                 "PARENT_VALUES",
             )
+            if roster:
+                await roster_7.grid(p, channels[alias], tid, expected_rows, False)
             await submit(key, parent, alias, tid, "提交", comment)
         records.append((steps[key], users[alias], title, "提交", comment))
     final = await status(parent, A)
@@ -549,7 +563,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
         and final["controlState"] == "end"
         and not final["tasks"]
         and not final["activeTaskCount"]
-        and v["BP_MANIFEST"] == mapping
+        and same_manifest(v["BP_MANIFEST"])
         and v["BP_DONE"] == str(len(scopes))
         and Decimal(v["BP_TOTAL"]) == total
         and all(v["BP_CHILD_" + k] == i for k, i in children.items()),
@@ -561,7 +575,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
     row = parents["items"][0]
     require(
         row["PLAN_NO"] == number
-        and row["SCOPES"] == mapping
+        and (roster or row["SCOPES"] == mapping)
         and str(row["BUD_YEAR"]) == year
         and Decimal(str(row["FINISHED_N"])) == len(scopes),
         "WRONG_PLAN",

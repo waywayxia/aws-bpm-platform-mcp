@@ -10,12 +10,12 @@
 
 炎黄盈动 AWS 6.3GA 与 7.1GA 的 MCP 运行组件。配套 [Skill 仓库](https://github.com/waywayxia/aws-bpm-platform-skill) 提供建模约定、版本选择与验收步骤。宿主通过 stdio 调用 Python，Python 从平台的 Java 应用读取已发布工具，再通过 CMD 请求执行。
 
-**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。从 [v0.1.15 私有发行页](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/tag/v0.1.15) 下载 macOS 一体包后先读 [START.md](START.md)。使用其中预编译的 7.1GA 应用无需 SDK。自行从源代码组装时需另备授权 SDK 和同版 MCP 模型基包。
+**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。从 [v0.1.16 私有发行页](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/tag/v0.1.16) 下载 macOS 一体包后先读 [START.md](START.md)。使用其中预编译的 7.1GA 应用无需 SDK。自行从源代码组装时需另备授权 SDK 和同版 MCP 模型基包。
 
 | 平台 | Java 模块 | 字节码 | 工具定义 | 默认本机地址 |
 |---|---|---|---|---|
-| 6.3GA | [aws63](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.15/java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
-| 7.1GA | [aws7](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.15/java/aws7/src) | Java 17 | [50 项已验证](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
+| 6.3GA | [aws63](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.16/java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
+| 7.1GA | [aws7](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.16/java/aws7/src) | Java 17 | [50 项已验证](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
 
 ## 7.1GA 本机首次安装
 

@@ -158,3 +158,47 @@ class PlanTemplateTests(TestCase):
             self.plan["scopes"][0]["lines"] = lines
             with self.assertRaises(d.f.Stop):
                 self.build()
+
+    def test_roster(self):
+        import roster_7 as r
+
+        with TemporaryDirectory() as root:
+            folder = Path(root) / "app"
+            d.initialize(folder, self.app, "派单", "plan-roster", plan=self.plan)
+            spec = d.read(folder / "delivery.json")
+            models = spec["models"]
+            self.assertEqual(len(models), 11)
+            self.assertNotIn("SCOPES", models["ledger"]["content"]["columns"])
+            self.assertNotEqual(
+                spec["acceptance"]["number"],
+                d.example(self.app + "x", "派单", "plan-roster", plan=self.plan)["acceptance"]["number"],
+            )
+            rows = r.records(spec["acceptance"]["scopes"], {"submitter": "u", "reviewer": "v"})
+            self.assertTrue(r.matches("LAB:实验中心:u:v:d,OPS:保障中心:v:u:e", rows))
+            self.assertFalse(r.matches("LAB:实验中心:u:v:d,OPS:保障中心:u:v:e", rows))
+            self.assertIn("BudgetRollup.frozen(id)", next(folder.rglob("BudgetRepair.java")).read_text())
+            self.assertIn("PlanRoster.read", next(folder.rglob("BudgetRollup.java")).read_text())
+
+    def test_picker_script(self):
+        import shutil, subprocess
+
+        if not shutil.which("node"):
+            self.skipTest("requires Node")
+        form = d.example(self.app, "派单", "plan-roster", plan=self.plan)["models"]["form"]["content"]
+        code = d.expand(form["scripts"][0]["code"], {"roster.name": "BO_EU_TEST"})
+        subprocess.run(
+            [
+                "node",
+                "-e",
+                """const assert=require('assert');
+const fields={PICK_OWNER:'u',PICK_CHECK:'v',PICK_CODE:'LAB',PICK_DEPT:'dept'};
+const result={}; let warnings=0;
+const ctx={ui:key=>({getVal:()=>fields[key],setVal:v=>fields[key]=v}),feedback:{warning:()=>warnings++},grid:name=>({getData:()=>[{ID:'x',SCOPE_KEY:'LAB'}],row:id=>({setValue:(v,k)=>{assert.equal(id,'x');result[k]=v}})})};
+function fill(){"""
+                + code
+                + """}
+fill.call(ctx);assert.deepEqual(result,{RESP_DEPT:'dept',OWNER_UID:'u',CHECK_UID:'v'});assert.equal(fields.PICK_CODE,'');
+fields.PICK_CODE='LAB';fields.PICK_CHECK='u';fill.call(ctx);assert.equal(warnings,1);assert.equal(result.CHECK_UID,'v');""",
+            ],
+            check=True,
+        )

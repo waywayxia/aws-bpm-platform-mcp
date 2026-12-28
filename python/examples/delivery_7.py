@@ -62,6 +62,7 @@ def valid_app(app):
 
 
 TEMPLATES = {
+    "plan-roster": "责任子表动态派单与归集",
     "plan-rollup": "可配置总分总与持久归集",
     "annual-budget-durable": "可恢复年度预算总分总",
     "annual-budget": "年度预算总分总与信号汇聚",
@@ -85,9 +86,9 @@ def example(app, title, template="simple", limits=None, leader_policy=None, plan
     )
     check(limits is None or template in ("amount-tiers", "dynamic-purchase"), "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
-    check((template == "plan-rollup") == (plan is not None), "PLAN_CONFIG_MISMATCH")
+    check((template in ("plan-rollup", "plan-roster")) == (plan is not None), "PLAN_CONFIG_MISMATCH")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
-    if template in ("annual-budget", "annual-budget-durable", "plan-rollup"):
+    if template in ("annual-budget", "annual-budget-durable", "plan-rollup", "plan-roster"):
         import budget_7
 
         spec = budget_7.template(app, title, name)
@@ -95,7 +96,13 @@ def example(app, title, template="simple", limits=None, leader_policy=None, plan
             import plan_7
 
             plan_7.configure(spec, plan)
-        if template in ("annual-budget-durable", "plan-rollup"):
+            case = spec["acceptance"]
+            case["number"] = case["number"] + "-" + name
+            if template == "plan-roster":
+                import roster_7
+
+                roster_7.configure(spec)
+        if template in ("annual-budget-durable", "plan-rollup", "plan-roster"):
             spec["budgetDurable"] = True
             spec["models"]["reconcile"] = dict(
                 type="BO",
@@ -396,7 +403,7 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
         files.append(("CheckLeaders.java.in", java / "event/CheckLeaders.java"))
     if template == "contract-review":
         files.append(("ContractVote.java.in", java / "event/ContractVote.java"))
-    if template in ("annual-budget", "annual-budget-durable", "plan-rollup"):
+    if template in ("annual-budget", "annual-budget-durable", "plan-rollup", "plan-roster"):
         files = [pair for pair in files if pair[0] != "SubmissionEvent.java.in"]
         for cls in ("ValidateBudget", "Dispatch", "ChildEnded", "BudgetRollup"):
             files.append(
@@ -405,19 +412,29 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
                     java / ("service" if cls == "BudgetRollup" else "event") / (cls + ".java"),
                 )
             )
-    if template in ("annual-budget-durable", "plan-rollup"):
+    if template in ("annual-budget-durable", "plan-rollup", "plan-roster"):
         files.append(("BudgetStatus.java.in", java / "controller/BudgetStatus.java"))
         files.append(("BudgetRepair.java.in", java / "service/BudgetRepair.java"))
         files.append(("RepairController.java.in", java / "controller/RepairController.java"))
+    if spec.get("roster"):
+        files.append(("PlanRoster.java.in", java / "service/PlanRoster.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         if plan is not None and filename == "BudgetRollup.java.in":
             text = text.replace("子预算", "子计划").replace("预算", "计划").replace("金额", "数值").replace("科目", "项目")
+        if spec.get("roster"):
+            import roster_7
+
+            text = roster_7.java_source(filename, text)
         (folder / output).write_text(text, encoding="utf8")
     return {"status": "CREATED_LOCAL", "appId": app}
 
 
 def expand(value, bindings):
+    if isinstance(value, str) and "@ROSTER_TABLE@" in value:
+        table = bindings.get("roster.name", "")
+        check(re.fullmatch("BO_EU_[A-Z0-9_]+", table), "BAD_ROSTER_TABLE")
+        return value.replace("@ROSTER_TABLE@", table)
     if isinstance(value, dict):
         return {k: expand(v, bindings) for k, v in value.items()}
     if isinstance(value, list):
@@ -1087,6 +1104,9 @@ class Project:
             )
             values["leader.policy"] = policy
             keys.update(["bo.name", "leader.policy"])
+        if self.spec.get("roster"):
+            check(re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("roster.name", "")), "BAD_ROSTER_TABLE")
+            keys.add("roster.name")
         if self.spec.get("budgetDurable"):
             check(
                 re.fullmatch("BO_EU_[A-Z0-9_]+", values.get("reconcile.name", "")), "BAD_RECONCILE_BINDING"

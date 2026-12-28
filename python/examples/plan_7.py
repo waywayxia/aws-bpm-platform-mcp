@@ -75,6 +75,7 @@ def configure(spec, config):
     spec["actors"] = actors
     require(
         isinstance(config["number"], str)
+        and len(config["number"]) <= 36
         and isinstance(config["year"], str)
         and isinstance(config["scopes"], list)
         and 1 <= len(config["scopes"]) <= 8,
