@@ -1,0 +1,12 @@
+{
+  "year": "2027", "number": "BUY-2027-001",
+  "scopeTitle": "需求中心", "itemTitle": "采购物资", "metric": "采购金额",
+  "reviewTitle": "采购汇审", "confirmTitle": "需求确认",
+  "actors": {"submitter": "submitter", "reviewer": "reviewer"},
+  "scopes": [
+    {"code": "LAB", "name": "实验中心", "owner": "submitter",
+     "lines": [{"item": "仪器", "value": "12000.25"}, {"item": "耗材", "value": "800.50"}, {"item": "工具", "value": "199.25"}]},
+    {"code": "OPS", "name": "保障中心", "owner": "reviewer",
+     "lines": [{"item": "备件", "value": "3500.75", "draft": "4000.75"}]}
+  ]
+}

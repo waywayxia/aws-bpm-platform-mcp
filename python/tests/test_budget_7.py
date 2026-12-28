@@ -102,3 +102,59 @@ class BudgetTests(TestCase):
         self.assertEqual(
             set(spec["models"]) - {"reconcile"}, set(d.example(self.app, "预算", "annual-budget")["models"])
         )
+
+
+class PlanTemplateTests(TestCase):
+    def setUp(self):
+        self.plan = d.read(Path(__file__).resolve().parents[2] / "docs/purchase-plan.json")
+        self.app = "com.awspaas.user.apps.planfixture"
+
+    def build(self):
+        return d.example(self.app, "采购需求", "plan-rollup", plan=self.plan)
+
+    def test_purchase(self):
+        spec = self.build()
+        self.assertTrue(spec["budgetDurable"])
+        rows = spec["acceptance"]["scopes"]
+        self.assertEqual(
+            b.expected_progress(rows),
+            [[0, "0.00", False], [1, "13000.00", False], [1, "13000.00", False], [2, "16500.75", True]],
+        )
+        self.assertEqual(b.line_values(rows[1], "draft"), {"备件": Decimal("4000.75")})
+        self.assertEqual(len(b.line_values(rows[0], "amount")), 3)
+        models = spec["models"]
+        self.assertEqual(models["childForm"]["content"]["grids"][0]["fields"][-1]["title"], "采购金额")
+        self.assertIn("signalWait", models["process"]["content"]["tasks"][1])
+        self.assertEqual(models["process"]["content"]["tasks"][2]["title"], "采购汇审")
+
+    def test_minimal(self):
+        self.plan = dict(
+            number="H-1",
+            year="2027",
+            scopes=[dict(code="A", name="项目组", owner="submitter", lines=[dict(item="设计", value="0.50")])],
+        )
+        self.assertEqual(self.build()["acceptance"]["scopes"][0]["amount"], "0.50")
+
+    def test_invalid_plan(self):
+        original = self.plan
+        for patch in [
+            dict(extra=1),
+            dict(scopes=[]),
+            dict(reviewTitle="子单编制"),
+            dict(metric="<>"),
+            dict(actors=dict(submitter="admin", reviewer="reviewer")),
+        ]:
+            self.plan = dict(original, **patch)
+            with self.assertRaises(d.f.Stop):
+                self.build()
+
+    def test_invalid_lines(self):
+        for lines in [
+            [],
+            [dict(item="x", value="1.111")],
+            [dict(item="x", value="1.00")] * 2,
+            [dict(item="x", value="0.00")],
+        ]:
+            self.plan["scopes"][0]["lines"] = lines
+            with self.assertRaises(d.f.Stop):
+                self.build()

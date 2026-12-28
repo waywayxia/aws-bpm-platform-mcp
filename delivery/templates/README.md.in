@@ -15,3 +15,5 @@
 持久预算工程包含 `BudgetStatus`，使用运行包 `python/examples/budget_status_7.py --project <工程目录> --stdio` 连接只读 MCP。`stateWrites` 是状态写入次数。详见 `docs/delivery-7.md`。
 
 持久预算工程的单计划补偿见运行包 docs/delivery-7.md。先核对状态，再用 budget_repair_7.py 预览。执行可能启动子单、更新预算和恢复父流程。
+
+plan-rollup 的范围与明细示例见运行包 docs/purchase-plan.json。实际验收读取本工程 delivery.json。总计划等待实例信号，状态查询和单计划补偿沿用持久预算入口。

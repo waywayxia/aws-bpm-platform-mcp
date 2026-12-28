@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.14 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.15 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -161,7 +161,7 @@ delivery7 models --apply
 
 ### 归集任务只读 MCP
 
-v0.1.14 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
+v0.1.15 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
 
 在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，发布 `budget_rollup_status` 和 `budget_rollup_scan`。原 Java MCP 1.0.4 的 50 项工具清单不变。
 
@@ -236,3 +236,15 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 按 RUNNING、FAILED、DONE 顺序各取最近 limit 条（默认及上限 50），按父实例去重。PARTIAL 时查看 truncatedStates，按已知父实例补查窗口外记录。WINDOWS_READ 仅表示各窗口未截断，跨状态读取没有事务快照，也无法发现从未写入归集表的计划。
 
 正常等待不报错。子单完成数领先或齐套仍等待时，默认隔 5 秒复读 RUNNING（delay 或 --delay 可设 1–30 秒）。两次一致才建议 PREVIEW_ONE，变化或移出窗口时标记 RECHECK，按父实例重新查询。失败、关联异常等标记 MANUAL_REVIEW。巡检不创建预览、不写业务，后续按[单计划受控补偿](#单计划受控补偿)核对原订阅和金额。
+
+## 可配置总分总
+
+7.1GA 单节点，新建独立工程。复制[采购配置](purchase-plan.json)，用[生成入口](../python/examples/delivery_7.py)调用[配置校验](../python/examples/plan_7.py)。
+
+    python/.venv/bin/python -E -s python/examples/delivery_7.py init --template plan-rollup --plan docs/purchase-plan.json --name 采购需求 --app com.awspaas.user.apps.planexample --project "$project"
+
+只在 init 传 --plan。先看生成的 delivery.json，再按上文 create、models、build、deploy、grant、exercise、verify 执行。grant 同时开放两个流程的启动权，选定测试组后再执行。exercise 会实际提交测试单。已有工程不重复 init，改原 JSON 不影响已部署应用。
+
+- 必填 number（1–36 位大写字母、数字、短横线）、year（20xx）、scopes（1–8 个，编码唯一，责任清单合计不超过 120 字符）。范围填 code、name、owner、lines。owner 取 submitter 或 reviewer，对方复核。actors 可映射到两个不同的普通账号别名，默认同名。总计划由 submitter 下发和确认，reviewer 汇审。
+- 每个范围的验收数据填 1–10 行，item 在范围内唯一，value 是两位小数的正数字符串。draft 可指定退回前的初稿值，退回前后小计须不同。小计最多 12 位整数。归集依赖正常办结的子单，明细改变后复核并重算，齐套时按父实例发送中断信号。
+- scopeTitle、itemTitle、metric、reviewTitle、confirmTitle 设置显示名。只支持单个数值求和，沿用 COST 和 AMOUNT 物理字段。范围和明细是验收输入，人工下发的范围取实际表单责任清单。复用[等待与台账验收](../python/examples/budget_7.py)、[巡检](#预算只读巡检)和单计划补偿。

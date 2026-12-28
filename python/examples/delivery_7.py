@@ -62,6 +62,7 @@ def valid_app(app):
 
 
 TEMPLATES = {
+    "plan-rollup": "可配置总分总与持久归集",
     "annual-budget-durable": "可恢复年度预算总分总",
     "annual-budget": "年度预算总分总与信号汇聚",
     "contract-review": "合同并行审查与会签",
@@ -76,7 +77,7 @@ TEMPLATES = {
 LEADER_RESULTS = "buyer|regional|head|none|regional|buyer|buyer|buyer regional head"
 
 
-def example(app, title, template="simple", limits=None, leader_policy=None):
+def example(app, title, template="simple", limits=None, leader_policy=None, plan=None):
     check(
         leader_policy is None
         or (template == "department-leader" and leader_policy in ("local", "parent", "nearest")),
@@ -84,12 +85,17 @@ def example(app, title, template="simple", limits=None, leader_policy=None):
     )
     check(limits is None or template in ("amount-tiers", "dynamic-purchase"), "LIMITS_REQUIRE_TIERS")
     check(template in TEMPLATES, "UNKNOWN_TEMPLATE")
+    check((template == "plan-rollup") == (plan is not None), "PLAN_CONFIG_MISMATCH")
     name = "D" + hashlib.sha256(app.encode()).hexdigest()[:10].upper()
-    if template in ("annual-budget", "annual-budget-durable"):
+    if template in ("annual-budget", "annual-budget-durable", "plan-rollup"):
         import budget_7
 
         spec = budget_7.template(app, title, name)
-        if template == "annual-budget-durable":
+        if plan is not None:
+            import plan_7
+
+            plan_7.configure(spec, plan)
+        if template in ("annual-budget-durable", "plan-rollup"):
             spec["budgetDurable"] = True
             spec["models"]["reconcile"] = dict(
                 type="BO",
@@ -362,10 +368,10 @@ def example(app, title, template="simple", limits=None, leader_policy=None):
     return spec
 
 
-def initialize(folder, app, title, template="simple", limits=None, leader_policy=None):
+def initialize(folder, app, title, template="simple", limits=None, leader_policy=None, plan=None):
     valid_app(app)
     check(title and 0 < len(title.strip()) <= 30 and title.isprintable(), "INVALID_TITLE")
-    spec = example(app, title, template, limits, leader_policy)
+    spec = example(app, title, template, limits, leader_policy, plan)
     folder.mkdir(parents=True, exist_ok=False)
     store(folder / "delivery.json", spec)
     templates = f.ROOT / "delivery/templates"
@@ -390,7 +396,7 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
         files.append(("CheckLeaders.java.in", java / "event/CheckLeaders.java"))
     if template == "contract-review":
         files.append(("ContractVote.java.in", java / "event/ContractVote.java"))
-    if template in ("annual-budget", "annual-budget-durable"):
+    if template in ("annual-budget", "annual-budget-durable", "plan-rollup"):
         files = [pair for pair in files if pair[0] != "SubmissionEvent.java.in"]
         for cls in ("ValidateBudget", "Dispatch", "ChildEnded", "BudgetRollup"):
             files.append(
@@ -399,12 +405,14 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
                     java / ("service" if cls == "BudgetRollup" else "event") / (cls + ".java"),
                 )
             )
-    if template == "annual-budget-durable":
+    if template in ("annual-budget-durable", "plan-rollup"):
         files.append(("BudgetStatus.java.in", java / "controller/BudgetStatus.java"))
         files.append(("BudgetRepair.java.in", java / "service/BudgetRepair.java"))
         files.append(("RepairController.java.in", java / "controller/RepairController.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
+        if plan is not None and filename == "BudgetRollup.java.in":
+            text = text.replace("子预算", "子计划").replace("预算", "计划").replace("金额", "数值").replace("科目", "项目")
         (folder / output).write_text(text, encoding="utf8")
     return {"status": "CREATED_LOCAL", "appId": app}
 
@@ -1615,10 +1623,19 @@ async def execute(args):
     check(args.limits is None or args.action == "init", "LIMITS_ONLY_AT_INIT")
     check(args.claim_role is None or args.action == "create", "CLAIM_ROLE_ONLY_AT_CREATE")
     check(args.leader_policy is None or args.action == "init", "POLICY_ONLY_AT_INIT")
+    check(args.plan is None or args.action == "init", "PLAN_ONLY_AT_INIT")
     if args.action == "templates":
         return TEMPLATES
     if args.action == "init":
-        return initialize(args.project, args.app, args.name, args.template, args.limits, args.leader_policy)
+        return initialize(
+            args.project,
+            args.app,
+            args.name,
+            args.template,
+            args.limits,
+            args.leader_policy,
+            read(args.plan) if args.plan else None,
+        )
     instance = f.target()
     f.select_build(instance[0])
     f.verify_files(instance[0], f.package())
@@ -1714,6 +1731,7 @@ def main():
     parser.add_argument("--name")
     parser.add_argument("--limits", type=int, nargs=2, metavar=("LOW", "HIGH"))
     parser.add_argument("--leader-policy", choices=["local", "parent", "nearest"])
+    parser.add_argument("--plan", type=Path)
     parser.add_argument("--template", choices=TEMPLATES, default="simple")
     parser.add_argument("--team")
     parser.add_argument("--claim-role")

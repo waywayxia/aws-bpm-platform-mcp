@@ -158,7 +158,7 @@ def manifest(case):
                 require(
                     isinstance(r[k], str)
                     and re.fullmatch(r"[0-9]{1,12}\.\d\d", r[k])
-                    and Decimal(r[k]) > 1,
+                    and Decimal(r[k]) > (0 if "lines" in r else 1),
                     "BAD_AMOUNT",
                 )
         require(r.get("draft") != r["amount"], "DRAFT_MUST_CHANGE")
@@ -167,6 +167,19 @@ def manifest(case):
     value = ",".join(parts)
     require(len(value) <= 120, "SCOPE_LIST_TOO_LONG")
     return value
+
+
+def line_values(row, key):
+    if "lines" not in row:
+        return {"项目支出": Decimal(row[key]) - 1, "管理费用": Decimal(1)}
+    values = {
+        x["item"]: Decimal(x.get("draft", x["value"]) if key == "draft" else x["value"])
+        for x in row["lines"]
+    }
+    require(
+        len(values) == len(row["lines"]) and sum(values.values()) == Decimal(row[key]), "PLAN_LINES_CHANGED"
+    )
+    return values
 
 
 def expected_progress(scopes):
@@ -209,6 +222,14 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
     case = p.spec["acceptance"]
     scopes = case["scopes"]
     mapping = manifest(case)
+    if "planTitles" in p.spec:
+        from plan_7 import scope
+
+        for row in scopes:
+            require(
+                scope({k: v for k, v in row.items() if k not in ("amount", "draft")}) == row,
+                "PLAN_LINES_CHANGED",
+            )
     models = p.state["models"]
     if p.spec.get("budgetDurable"):
         require("reconcile" in models, "RECONCILE_MODEL_MISSING")
@@ -230,7 +251,12 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
     nodes = {
         x["title"]: x["id"] for g in (graph, child_graph) for x in g["nodes"] if x["type"] == "userTask"
     }
-    require(set(nodes) == {"计划下发", "财务汇审", "集团确认", "部门编制", "部门复核"}, "BUDGET_NODES")
+    custom = "planTitles" in p.spec
+    titles = p.spec.get("planTitles", ["计划下发", "财务汇审", "集团确认", "部门编制", "部门复核"])
+    require(len(nodes) == 5 and set(nodes) == set(titles), "BUDGET_NODES")
+    issue, review, confirm, edit, approve = titles
+    subject = p.spec["name"] if custom else "年度预算"
+    issue_message = "按责任清单下发" + subject
     steps = p.state.setdefault("steps", {})
     progress = p.state.setdefault("progress", [])
 
@@ -244,7 +270,12 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
         check_ledger(await ledger("ledger"), [])
         check_ledger(await ledger("childLedger"), [])
         p.begin("budget.start")
-        r = await sub("instance.start", processDefId=pid, businessKey=number, title=year + "集团预算-" + number)
+        r = await sub(
+            "instance.start",
+            processDefId=pid,
+            businessKey=number,
+            title=year + (subject if custom else "集团预算") + "-" + number,
+        )
         require(r["starter"] == users[A] and r["versionMatched"], "START_UNCONFIRMED")
         p.finish(iid=r["processInstanceId"])
     parent = p.state["iid"]
@@ -325,12 +356,12 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
         p.finish()
 
     if "issue" not in steps:
-        tid, form = await active(parent, A, A, "计划下发", False)
+        tid, form = await active(parent, A, A, issue, False)
         require(form["isCreate"], "PLAN_ALREADY_EDITED")
         await save(
             A, tid, form, dict(PLAN_NO=number, BUD_YEAR=year, SCOPES=mapping, FINISHED_N=0, AMOUNT=0)
         )
-        await submit("issue", parent, A, tid, "提交", "按责任清单下发年度预算")
+        await submit("issue", parent, A, tid, "提交", issue_message)
 
     async def snapshot(count, total):
         ready = count == len(scopes)
@@ -362,7 +393,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
             )
         else:
             require(
-                st["tasks"][0]["activityDefinitionId"] == nodes["财务汇审"] and not items[0].get("signal"),
+                st["tasks"][0]["activityDefinitionId"] == nodes[review] and not items[0].get("signal"),
                 "SIGNAL_NOT_CONSUMED",
             )
         check_ledger(await ledger("ledger"), [])
@@ -405,8 +436,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
             amount = Decimal(row[key])
             prefix = code + "-" + key
             draft = key == "draft"
-            cost = amount - 1
-            expected = {"项目支出": cost, "管理费用": Decimal(1)}
+            expected = line_values(row, key)
 
             async def grid(alias, tid):
                 return await channels[alias](
@@ -416,16 +446,16 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
             async def check_lines(alias, tid, ro):
                 g = await grid(alias, tid)
                 require(
-                    g["total"] == len(g["items"]) == 2
+                    g["total"] == len(g["items"]) == len(expected)
                     and g["canAdd"] == g["canRemove"] == (not ro)
                     and {x["values"]["ITEM_NAME"]: Decimal(str(x["values"]["COST"])) for x in g["items"]}
                     == expected,
                     "BUDGET_LINES",
                 )
 
-            message = name + ("重编提交" if iteration else "预算提交") + str(amount)
+            message = name + ("重编提交" if iteration else ("明细提交" if custom else "预算提交")) + str(amount)
             if prefix not in steps:
-                tid, f = await active(child, owner, owner, "部门编制", False)
+                tid, f = await active(child, owner, owner, edit, False)
                 require(f["isCreate"] == (iteration == 0), "UNEXPECTED_CHILD_DATA")
                 await save(
                     owner,
@@ -441,18 +471,16 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                     ),
                 )
                 g = await grid(owner, tid)
-                require(g["total"] == len(g["items"]) == 2 * iteration, "UNEXPECTED_GRID")
+                require(g["total"] == len(g["items"]) == len(expected) * iteration, "UNEXPECTED_GRID")
                 p.begin("budget.lines:" + prefix)
                 for label, value in expected.items():
                     args = {}
                     if iteration:
                         old = next(x for x in g["items"] if x["values"]["ITEM_NAME"] == label)
-                        if label == "管理费用":
+                        previous = line_values(row, "draft")[label]
+                        require(Decimal(str(old["values"]["COST"])) == previous, "DRAFT_CHANGED")
+                        if previous == value:
                             continue
-                        require(
-                            Decimal(str(old["values"]["COST"])) == Decimal(row["draft"]) - 1,
-                            "DRAFT_CHANGED",
-                        )
                         args = dict(rowId=old["rowId"], revision=old["revision"])
                     out = await channels[owner](
                         "form.grid.save",
@@ -465,12 +493,12 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                 await check_lines(owner, tid, False)
                 p.finish()
                 await submit(prefix, child, owner, tid, "提交", message)
-            records.append((steps[prefix], users[owner], "部门编制", "提交", message))
+            records.append((steps[prefix], users[owner], edit, "提交", message))
             action = "退回重编" if draft else "提交"
-            comment = "请调整项目支出" if draft else name + "复核同意" + str(amount)
+            comment = ("请调整明细" if custom else "请调整项目支出") if draft else name + "复核同意" + str(amount)
             approval = prefix + "-review"
             if approval not in steps:
-                tid, f = await active(child, owner, other, "部门复核", True)
+                tid, f = await active(child, owner, other, approve, True)
                 require(
                     f["values"]["PARENT_ID"] == parent
                     and f["values"]["SCOPE_KEY"] == code
@@ -490,7 +518,7 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                     await ledger("childLedger"),
                     [Decimal(x["amount"]) for x in scopes[: index + int(not draft)]],
                 )
-            records.append((steps[approval], users[other], "部门复核", action, comment))
+            records.append((steps[approval], users[other], approve, action, comment))
         st = await child_state()
         require(
             st["ended"] and st["controlState"] == "end" and not st["tasks"] and not st["activeTaskCount"],
@@ -499,10 +527,10 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
         check_comments(st, records)
         comments += len(records)
         total += amount
-    records = [(steps["issue"], users[A], "计划下发", "提交", "按责任清单下发年度预算")]
+    records = [(steps["issue"], users[A], issue, "提交", issue_message)]
     for key, title, alias, comment in [
-        ("finance", "财务汇审", B, "汇总预算复核同意"),
-        ("confirm", "集团确认", A, "确认年度预算"),
+        ("finance", review, B, "汇总复核同意" if custom else "汇总预算复核同意"),
+        ("confirm", confirm, A, "确认" + subject),
     ]:
         if key not in steps:
             tid, f = await active(parent, A, alias, title, True)
