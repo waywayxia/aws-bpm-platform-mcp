@@ -1,0 +1,111 @@
+package @APP@.service;
+
+import com.actionsoft.sdk.local.SDK;
+import com.actionsoft.bpms.bpmn.engine.model.run.delegate.ProcessInstance;
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.logging.Logger;
+
+/** One node, one round. A ticket authorizes only the inspected changes. */
+public final class BudgetRepair {
+    private static final Logger LOG=Logger.getLogger(BudgetRepair.class.getName());
+    private static final Map<String,Ticket> tickets=new LinkedHashMap<>();
+    private record Ticket(String user,long expiry,Plan plan) {}
+    private record Child(String id,String key,String status,String amount) {}
+    private record Plan(String id,String waitId,String manifest,String year,String version,
+                        String before,String previousCount,String previousTotal,List<Child> children,
+                        List<String> start,int done,String total,boolean signal,boolean update) {
+        Map<String,Object> view(String status){
+            var r=new LinkedHashMap<String,Object>();
+            r.put("status",status);r.put("parentId",id);r.put("waitId",waitId);
+            r.put("startScopes",start);r.put("completed",done);r.put("expected",children.size());
+            r.put("beforeAmount",before);r.put("amount",total);r.put("signal",signal);
+            return r;
+        }
+    }
+    private static final Properties cfg=new Properties();
+    static {
+        try(var in=BudgetRepair.class.getResourceAsStream("/delivery.properties")){cfg.load(in);}
+        catch(Exception ex){throw new ExceptionInInitializerError(ex);}
+    }
+    private static String setting(String name){return Objects.requireNonNull(cfg.getProperty(name));}
+    private static void require(boolean ok,String code){if(!ok)throw new IllegalStateException(code);}
+    private static String subscription(String id){
+        var tasks=SDK.getTaskQueryAPI().processInstId(id).activeTask().list();
+        require(tasks.size()==1,"NOT_WAITING");
+        var t=tasks.get(0);
+        require("catchEvent".equals(t.getActivityType()) && "signal".equals(t.getExt1())
+                && setting("budget.signal").equals(t.getExt2()) && id.equals(t.getExt3()),"NOT_WAITING");
+        return t.getId();
+    }
+    private static Plan inspect(String id){
+        var query=SDK.getProcessQueryAPI();var api=SDK.getProcessAPI();
+        var parent=query.detailById(id);
+        require(parent!=null && setting("process.id").equals(parent.getProcessDefId()) && parent.isStart()
+            && !parent.isEnd() && !parent.isException(),"PARENT_INACTIVE");
+        String waitId=subscription(id);
+        var jobs=SDK.getBOAPI().query(setting("reconcile.name")).bindId(id).listPage(0,2);
+        require(jobs.size()==1,"JOB_MISMATCH");var job=jobs.get(0);
+        require(id.equals(job.getString("PARENT_ID")) && ("ROLLUP:"+id).equals(job.getString("IDEMPOTENCY_KEY"))
+            && Set.of("RUNNING","FAILED").contains(job.getString("STATE")),"JOB_MISMATCH");
+        var row=BudgetRollup.plan(parent);String manifest=row.getString("SCOPES");
+        require(manifest.equals(api.getVariable(id,"BP_MANIFEST")),"MANIFEST_CHANGED");
+        var children=new ArrayList<Child>();var start=new ArrayList<String>();
+        int done=0;BigDecimal total=BigDecimal.ZERO;
+        for(var s:BudgetRollup.parse(manifest).values()){
+            String key=BudgetRollup.key(id,s.code());var child=query.detailByBusinessKey(key);
+            require(child!=null && setting("child.id").equals(child.getProcessDefId()) && s.owner().equals(child.getCreateUser())
+                && key.equals(child.getProcessBusinessKey()) && child.getId().equals(api.getVariable(id,"BP_CHILD_"+s.code()))
+                && id.equals(api.getVariable(child.getId(),"BP_PARENT")) && s.code().equals(api.getVariable(child.getId(),"BP_SCOPE")),"CHILD_MISMATCH");
+            require(!child.isException() && (!child.isEnd() || (child.isStart() && "end".equals(child.getControlState()))),"CHILD_ABNORMAL");
+            String amount="";
+            if(child.isEnd()){
+                BigDecimal value=BudgetRollup.sum(child,id,s,row,false);
+                total=total.add(value);amount=value.toPlainString();done++;
+            } else if(!child.isStart()){
+                require(SDK.getPermAPI().havingStartProcessPermission(s.owner(),setting("child.id"))
+                    && SDK.getTaskQueryAPI().processInstId(child.getId()).activeTask().list().isEmpty(),"CHILD_NOT_STARTABLE");
+                start.add(s.code());
+            }
+            children.add(new Child(child.getId(),key,child.isEnd()?"END":child.isStart()?"ACTIVE":"NEW",amount));
+        }
+        String old=row.getString("AMOUNT"),count=Objects.toString(api.getVariable(id,"BP_DONE"),""),sum=Objects.toString(api.getVariable(id,"BP_TOTAL"),"");
+        boolean update=!Integer.toString(done).equals(count) || sum.isEmpty() || total.compareTo(new BigDecimal(sum))!=0
+            || total.compareTo(new BigDecimal(old))!=0 || BigDecimal.valueOf(done).compareTo(new BigDecimal(row.getString("FINISHED_N")))!=0;
+        String version=String.join("/",job.getId(),job.getString("ATTEMPTS"),job.getString("UPDATED_AT"),job.getString("STATE"),row.getId(),row.getString("FINISHED_N"),row.getString("PLAN_NO"));
+        return new Plan(id,waitId,manifest,row.getString("BUD_YEAR"),version,old,count,sum,children,start,done,total.toPlainString(),done==children.size(),update);
+    }
+    public static Map<String,Object> run(String user,String id,String action,String token,String waitId){
+        synchronized(BudgetRollup.class){
+            long now=System.nanoTime();tickets.values().removeIf(t->now-t.expiry()>=0);
+            if("preview".equals(action)){
+                Plan p=inspect(id);
+                if(!p.update && !p.signal && p.start.isEmpty())return p.view("NO_CHANGE");
+                require(tickets.size()<128,"PREVIEW_LIMIT");
+                String ticket=UUID.randomUUID().toString();tickets.put(ticket,new Ticket(user,now+300_000_000_000L,p));
+                var r=p.view("PREVIEW");r.put("previewId",ticket);return r;
+            }
+            require("apply".equals(action),"INVALID_ACTION");
+            var t=tickets.get(token);
+            require(t!=null && user.equals(t.user) && id.equals(t.plan.id) && t.plan.waitId.equals(waitId),"INVALID_PREVIEW");
+            tickets.remove(token);
+            var p=inspect(id);require(p.equals(t.plan),"STALE_PREVIEW");
+            LOG.info("Budget repair requested parent="+id+" by="+user+" completed="+p.done);
+            try {
+                for(Child c:p.children)if("NEW".equals(c.status)){
+                    var child=SDK.getProcessQueryAPI().detailById(c.id);
+                    require(child!=null && !child.isStart() && !child.isEnd() && !child.isException() && c.key.equals(child.getProcessBusinessKey()),"CHILD_CHANGED");
+                    SDK.getRepositoryAPI().getProcessDefinition(setting("child.id"));
+                    SDK.getProcessAPI().start(child);
+                    require(SDK.getProcessQueryAPI().detailById(c.id).isStart(),"START_UNCONFIRMED");
+                }
+                require(waitId.equals(subscription(id)),"STALE_PREVIEW");
+                if(p.update || p.signal)BudgetRollup.applyRepair(p.id,p.waitId,p.done,p.total,p.signal);
+                if(p.signal)require(!BudgetRollup.waiting(id),"SIGNAL_UNCONFIRMED");
+                else require(waitId.equals(subscription(id)),"WAIT_CHANGED");
+                LOG.info("Budget repair confirmed parent="+id+" by="+user);
+                return p.view("APPLIED");
+            } catch(Exception e){LOG.warning("Budget repair outcome unknown parent="+id);throw new IllegalStateException("OUTCOME_UNKNOWN");}
+        }
+    }
+}

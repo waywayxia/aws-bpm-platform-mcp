@@ -13,6 +13,9 @@ class BudgetRollupTests(TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "BudgetRollup.java").write_text(template.read_text().replace("@APP@", "test"))
+            (root / "BudgetRepair.java").write_text(
+                template.with_name("BudgetRepair.java.in").read_text().replace("@APP@", "test")
+            )
             (root / "delivery.properties").write_text(
                 "reconcile.name=R\nbo.name=P\ndept.name=D\nline.name=L\nprocess.id=parent\nchild.id=child\nbudget.signal=READY\nsubmitter.uid=a\nreviewer.uid=b\n"
             )
@@ -75,11 +78,17 @@ public class SDK {
         creates++;var child=new ProcessInstance(k,d,k,owner);rows.put(k,child);return child;
     }
     public void start(ProcessInstance p){starts++;p.started=true;}
-    public Object getVariable(String id,String key){return vars.get(key);}
+    public Object getVariable(String id,String key){
+        if(key.equals("BP_PARENT"))return "p";
+        if(key.equals("BP_SCOPE"))return id.substring(id.length()-1);
+        return vars.get(key);
+    }
     public void setVariable(String id,String key,Object v){vars.put(key,v);}
     public SDK processInstId(String id){return this;}
     public SDK activeTask(){return this;}
     public List<SDK> list(){return signals==0?List.of(this):List.of();}
+    public static String waitId="w1";
+    public String getId(){return waitId;}
     public String getActivityType(){return "catchEvent";}
     public String getExt1(){return "signal";}
     public String getExt2(){return "READY";}
@@ -90,9 +99,9 @@ public class SDK {
     public int create(String table,BO row,ProcessInstance p,Object user){if(work!=null)throw new AssertionError();work=row;return 1;}
     public int update(String table,BO row){(table.equals("R")?work:bos.get("p")).data.putAll(row.data);return 1;}
     private String binding;
-    public SDK query(String table){return this;}
+    private String table; public SDK query(String table){this.table=table;return this;}
     public SDK bindId(String id){binding=id;return this;}
-    public List<BO> listPage(int offset,int limit){return List.of(bos.get(binding));}
+    public List<BO> listPage(int offset,int limit){return List.of(table.equals("R")?work:bos.get(binding));}
 }"""
             )
             (root / "Check.java").write_text(
@@ -104,10 +113,16 @@ import com.actionsoft.exception.BPMNError;
 public class Check {
     static BO form(){return new BO().set("PLAN_NO","BP-1").set("BUD_YEAR","2027");}
     static void check(boolean ok){if(!ok)throw new AssertionError();}
+    static void reject(String reason,Runnable test){
+        try{test.run();throw new AssertionError(reason);}catch(IllegalStateException ex){check(reason.equals(ex.getMessage()));}
+    }
+    static java.util.Map<String,Object> preview(){return BudgetRepair.run("tester","p","preview","","");}
+    static void apply(String token){BudgetRepair.run("tester","p","apply",token,SDK.waitId);}
     public static void main(String[] args)throws Exception {
         try{BudgetRollup.parse("X:One:A,X:Two:B");throw new AssertionError();}catch(BPMNError expected){}
         var run=BudgetRollup.class.getDeclaredMethod("reconcile",String.class,boolean.class);run.setAccessible(true);
         SDK.rows.put("p",new ProcessInstance("p","parent","BP-1","a"));
+        SDK.rows.get("p").started=true;
         SDK.bos.put("p",form().set("SCOPES","X:One:A,Y:Two:B"));
         run.invoke(null,"p",true);run.invoke(null,"p",true);
         check(SDK.creates==2 && SDK.starts==2 && SDK.signals==0);
@@ -117,7 +132,19 @@ public class Check {
         SDK.bos.put(y.id,form().set("PARENT_ID","p").set("SCOPE_KEY","Y").set("DEPT_NAME","Two").set("APPROVER","a").set("AMOUNT","20.02").set("ITEM_NAME","two").set("COST","20.02"));
         x.state="end";y.state="terminate";run.invoke(null,"p",false);run.invoke(null,"p",false);
         check(SDK.signals==0 && SDK.vars.get("BP_TOTAL").equals("10.01") && SDK.vars.get("BP_DONE").equals("1"));
-        y.state="end";run.invoke(null,"p",false);run.invoke(null,"p",false);
+        reject("CHILD_ABNORMAL",()->preview());
+        y.state="active";check(preview().get("status").equals("NO_CHANGE"));
+        y.state="end";String expired=(String)preview().get("previewId");
+        SDK.waitId="w2";
+        reject("STALE_PREVIEW",()->BudgetRepair.run("tester","p","apply",expired,"w1"));
+        reject("INVALID_PREVIEW",()->apply(expired));
+        String stale=(String)preview().get("previewId");
+        SDK.vars.put("BP_TOTAL","0.00");reject("STALE_PREVIEW",()->apply(stale));
+        check(SDK.signals==0 && SDK.work.getString("ATTEMPTS").equals("4"));
+        String ticket=(String)preview().get("previewId");
+        reject("INVALID_PREVIEW",()->BudgetRepair.run("other","p","apply",ticket,"w2"));
+        apply(ticket);reject("INVALID_PREVIEW",()->apply(ticket));
+        run.invoke(null,"p",false);
         check(SDK.work.getString("STATE").equals("DONE") && SDK.work.getString("ATTEMPTS").equals("6"));
         check(SDK.signals==1 && SDK.vars.get("BP_TOTAL").equals("30.03") && SDK.vars.get("BP_DONE").equals("2"));
     }

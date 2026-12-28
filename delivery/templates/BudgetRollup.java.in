@@ -115,11 +115,17 @@ public final class BudgetRollup {
         return SDK.getTaskQueryAPI().processInstId(id).activeTask().list().stream().anyMatch(t->
             "catchEvent".equals(t.getActivityType()) && "signal".equals(t.getExt1()) && SIGNAL.equals(t.getExt2()) && id.equals(t.getExt3()));
     }
+    static void applyRepair(String id,String waitId,int done,String total,boolean signal){
+        check(reconcile(id,false,waitId,done,total,signal),"归集未确认");
+    }
     private static synchronized boolean reconcile(String id,boolean dispatch){
+        return reconcile(id,dispatch,null,0,null,false);
+    }
+    private static boolean reconcile(String id,boolean dispatch,String expectedWait,int expectedDone,String expectedTotal,boolean signal){
         var parent=SDK.getProcessQueryAPI().detailById(id);
-        if(parent==null || parent.isEnd() || parent.isException())return true;
-        if(!waiting(id))return !dispatch;
-        durable(parent,"ROLLUP:"+id,"RUNNING","");
+        if(parent==null || parent.isEnd() || parent.isException())return expectedWait==null;
+        if(!waiting(id))return expectedWait==null && !dispatch;
+        if(expectedWait==null)durable(parent,"ROLLUP:"+id,"RUNNING","");
         var row=plan(parent);var api=SDK.getProcessAPI();String manifest=row.getString("SCOPES");
         if(dispatch && api.getVariable(id,"BP_MANIFEST")==null)api.setVariable(id,"BP_MANIFEST",manifest);
         check(manifest.equals(api.getVariable(id,"BP_MANIFEST")),"责任清单已变化");
@@ -141,6 +147,11 @@ public final class BudgetRollup {
             if(child.isEnd() && !child.isException() && "end".equals(child.getControlState())){
                 total=total.add(sum(child,id,s,row,false));done++;
             }
+        }
+        if(expectedWait!=null){
+            check(done==expectedDone && total.compareTo(new BigDecimal(expectedTotal))==0 && signal==(done==scopes.size()),"归集结果已变");
+            check(waiting(id) && SDK.getTaskQueryAPI().processInstId(id).activeTask().list().stream().anyMatch(t->expectedWait.equals(t.getId())),"订阅已变");
+            durable(parent,"ROLLUP:"+id,"RUNNING","");
         }
         check(SDK.getBOAPI().update(PLAN,new BO().setId(row.getId()).set("FINISHED_N",done).set("AMOUNT",total))==1,"总计划更新未确认");
         api.setVariable(id,"BP_TOTAL",total.toPlainString());api.setVariable(id,"BP_DONE",Integer.toString(done));

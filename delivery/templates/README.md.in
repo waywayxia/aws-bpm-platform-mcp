@@ -13,3 +13,5 @@
 `annual-budget` 生成两条流程，`grant` 会同时授予总计划和子预算启动权。按 `acceptance.scopes` 设置编码、名称、编制人及金额。`draft` 用于退回重编。总计划按实例等待信号。`verify` 回查终态、审批意见、台账和已记录的等待证据。仅限单节点测试，详见 `docs/delivery-7.md`。
 
 持久预算工程包含 `BudgetStatus`，使用运行包 `python/examples/budget_status_7.py --project <工程目录> --stdio` 连接只读 MCP。`stateWrites` 是状态写入次数。详见 `docs/delivery-7.md`。
+
+持久预算工程的单计划补偿见运行包 docs/delivery-7.md。先核对状态，再用 budget_repair_7.py 预览。执行可能启动子单、更新预算和恢复父流程。

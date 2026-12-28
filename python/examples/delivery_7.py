@@ -401,6 +401,8 @@ def initialize(folder, app, title, template="simple", limits=None, leader_policy
             )
     if template == "annual-budget-durable":
         files.append(("BudgetStatus.java.in", java / "controller/BudgetStatus.java"))
+        files.append(("BudgetRepair.java.in", java / "service/BudgetRepair.java"))
+        files.append(("RepairController.java.in", java / "controller/RepairController.java"))
     for filename, output in files:
         text = (templates / filename).read_text(encoding="utf8").replace("@APP@", app)
         (folder / output).write_text(text, encoding="utf8")

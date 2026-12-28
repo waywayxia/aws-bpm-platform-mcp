@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.12 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.13 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -161,7 +161,7 @@ delivery7 models --apply
 
 ### 归集任务只读 MCP
 
-v0.1.12 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
+v0.1.13 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
 
 在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，只发布 `budget_rollup_status`。原 Java MCP 1.0.4 的 50 项工具清单不变。
 
@@ -183,6 +183,23 @@ MCP 参数 `parentId`、`idempotencyKey`、`state` 至少提供一个，多个�
 | `CHECK_FAILURE` | 已写 FAILED。用错误类型与更新时间定位日志。查询不会触发补偿。 |
 
 本机实测已有一条 DONE，按父 ID、幂等键和状态均命中，`stateWrites=5`，实际正常结束 3 项，归集 3 项，父实例已结束。FAILED 和不匹配组合返回空，普通账号被拒。失败和等待分类用模拟输入测试。严格 `verify` 还要求该父实例命中唯一 DONE 记录、关联匹配且父流程已办结。读取多张表期间可能发生状态变化，人工处置前应再次核对。
+
+## 单计划受控补偿
+
+适用于 7.1GA 单节点持久预算应用。新建 annual-budget-durable 工程含 [RepairController](../delivery/templates/RepairController.java.in)、[BudgetRepair](../delivery/templates/BudgetRepair.java.in) 和配套 [BudgetRollup](../delivery/templates/BudgetRollup.java.in)。旧工程先比较这三份源码，替换包名占位符，保留项目定制，再按原流程构建和升级预算应用。控制器要求平台系统管理员。原只读状态服务保持独立。
+
+先用预算状态工具确认异常。[补偿入口](../python/examples/budget_repair_7.py)按工程绑定，默认 stdio 仅提供 `budget_repair_preview`。获准执行单计划补偿后才加 `--enable-apply` 开放 `budget_repair_apply`。CLI 可分两次使用。
+
+```bash
+repair7() { python/.venv/bin/python -E -s python/examples/budget_repair_7.py --project "$project" "$@"; }
+repair7 --parent-id "$parent"
+# 核对范围、金额、订阅和是否发信号后执行
+repair7 --parent-id "$parent" --preview-id "$preview" --wait-id "$wait" --enable-apply --confirm REPAIR_ONE
+```
+
+预览只接受父 ID。无差异返回 NO_CHANGE。有变化时核对 startScopes、beforeAmount、amount、completed、expected 和 signal。执行需同一管理员的 parentId、previewId、waitId 和 confirm=REPAIR_ONE。预览五分钟有效，最多保留 128 份，应用重载即失效。只启动已绑定且未启动的子实例，不补建缺失实例。核对业务键、父子变量、责任清单、编制人、已完成金额和原等待任务。仅全部正常结束才投递定向信号。异常终止、绑定错误、父单已结束或订阅已变化时停止。
+
+STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示可能已有部分操作生效，先核对父子实例、订阅、归集记录和日志，禁止直接重放。已确认提交后若中断在归集检查点，恢复后再运行 exercise 可回查下一个检查点，并继续剩余人工任务，仍需业务办理授权。verify 只读。单 JVM 锁与一次性预览不能保证集群一致性、跨服务事务回滚或自动补偿。
 
 ## 绑定与保护范围
 

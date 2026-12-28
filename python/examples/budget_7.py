@@ -479,6 +479,12 @@ async def run(p, write, graph, child_graph, sub, rev, diagnostic):
                 )
                 await check_lines(other, tid, True)
                 await submit(approval, child, other, tid, action, comment)
+            # A confirmed completion may have been followed by an interrupted callback.
+            # Resume only the next observable checkpoint, never repeat the submission.
+            if (
+                write
+                and len(progress) == 1 + sum(1 + int("draft" in x) for x in scopes[:index]) + iteration
+            ):
                 await snapshot(index if draft else index + 1, total if draft else total + amount)
                 check_ledger(
                     await ledger("childLedger"),
