@@ -4,7 +4,7 @@
 
 炎黄盈动 AWS 6.3GA 与 7.1GA 的 MCP 运行组件。配套 [Skill 仓库](https://github.com/waywayxia/aws-bpm-platform-skill) 提供建模约定、版本选择与验收步骤。宿主通过 stdio 调用 Python，Python 从平台的 Java 应用读取已发布工具，再通过 CMD 请求执行。
 
-**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。从 [v0.1.18 私有发行页](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/tag/v0.1.18) 下载 macOS 一体包后先读 [START.md](START.md)。使用其中预编译的 7.1GA 应用无需 SDK。自行从源代码组装时需另备授权 SDK 和同版 MCP 模型基包。
+**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。从 [v0.1.18 公开发行页](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/tag/v0.1.18) 下载 macOS 一体包后先读 [START.md](START.md)。使用其中预编译的 7.1GA 应用无需 SDK。自行从源代码组装时需另备授权 SDK 和同版 MCP 模型基包。
 
 | 平台 | Java 模块 | 字节码 | 工具定义 | 默认本机地址 |
 |---|---|---|---|---|
@@ -12,6 +12,8 @@
 | 7.1GA | [aws7](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.18/java/aws7/src) | Java 17 | [50 项已验证](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
 
 ## 7.1GA 本机首次安装
+
+可匿名下载 [macOS 一体包](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/download/v0.1.18/aws-bpm-platform-mcp-7.1ga-macos-v0.1.18.zip)。GitHub 自动生成的 Source code 不含安装介质。连接平台需要自己的授权环境和账号。
 
 在 macOS 上按[部署说明](docs/setup.md)准备 Python 环境和已核对的安装包，再打开[首次安装向导](7平台首次安装.command)。安装后中断可使用[继续初始化](7平台继续初始化.command)。向导登记的钥匙串按实例目录隔离，复查使用 `--installer-keychain`。实测从 44 项升级至 50 项并通过契约核验，日常只读入口按权限过滤。
 
@@ -36,7 +38,7 @@ python3 scripts/check_skill.py /path/to/aws-bpm-platform-skill
 
 1. 选择对应的 Java 模块。业务权限和参数校验放在服务端，通用传输及客户端过滤在 [Python](python/src/aws_dynamic_mcp)。
 2. 变更工具时，同步对应版本 `contracts` 与 Skill 的 `references/*/tools.json`。运行 Gradle `test` 对照 Java 定义，再用 [check_skill.py](scripts/check_skill.py) 比较两个仓库。检查范围包括工具名、动作、必填项、完整输入输出声明及四项操作注解。Java 测试在模块 build/tool-schemas.json 生成基线，变更时先审查差异，再同步 [6.3GA](contracts/aws63-schemas.json)、[7.1GA](contracts/aws7-schemas.json) 与 Skill 的分版 schemas.json。对象型输出未列明的字段仍需业务回读验证。
-3. 按[构建与回退步骤](docs/setup.md)重新组装候选包，记录两仓提交号、平台版本、包摘要和实际验收结果。源码不提交 SDK、安装包、凭据、业务实例、日志和备份。审核过的应用包和网关只交付至私有 Release 附件。
+3. 按[构建与回退步骤](docs/setup.md)重新组装候选包，记录两仓提交号、平台版本、包摘要和实际验收结果。源码不提交 SDK、安装包、凭据、业务实例、日志和备份。发布前审核应用包、网关和历史差异，公开附件只包含允许分发的内容。
 
 6.3GA 的附件示例需要单独建立样例表单和流程。7.1GA 的 TxGuard 规则和异常查询依赖增强应用，部分诊断还需要观测组件。当前包未包含这些扩展，也未包含现场试验用的事件、控制器及业务模型。
 
