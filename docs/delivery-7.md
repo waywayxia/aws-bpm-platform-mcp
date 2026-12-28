@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.13 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.14 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -161,9 +161,9 @@ delivery7 models --apply
 
 ### 归集任务只读 MCP
 
-v0.1.13 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
+v0.1.14 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
 
-在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，只发布 `budget_rollup_status`。原 Java MCP 1.0.4 的 50 项工具清单不变。
+在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，发布 `budget_rollup_status` 和 `budget_rollup_scan`。原 Java MCP 1.0.4 的 50 项工具清单不变。
 
 ```bash
 python/.venv/bin/python -E -s python/examples/budget_status_7.py --project "$project" --state FAILED
@@ -224,3 +224,15 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 费用报销首次办理通过，随后严格复验提示 `MODEL_DRIFT`，范围为流程。部署前后磁盘流程文件相同，但未留存该次初始设计器定义，原因尚未确认。新工程同时保存流程各段摘要以便比较，原始摘要仍是严格校验依据。`audit`、`verify` 和所有后续写操作遇到模型差异都会停止。
 
 若只有 `process` 摘要变化且节点事件核对通过，可用 `delivery7 verify-record` 对已经办结的单据做独立只读核对。结果为 `RECORD_ONLY`，同时输出 `modelStatus` 和 `differences`。不能加 `--apply`，不能写回基线，不能作为模型通过的依据。其他模型差异、节点异常或有未确认操作时仍然停止。
+
+## 预算只读巡检
+
+在持久预算工程的状态服务调用 `budget_rollup_scan` 或使用 [CLI](../python/examples/budget_status_7.py)。
+
+    python/.venv/bin/python -E -s python/examples/budget_status_7.py --project "$project" --scan --rounds 3 --interval 60
+
+默认一轮，最多 100 轮，两轮之间等待 10–3600 秒。CLI 的 findingCount 是本轮异常数，findings 仅输出新增或变化项，进程退出即清空去重记录。单次 MCP 调用返回当轮全部发现。查询失败应重新巡检。
+
+按 RUNNING、FAILED、DONE 顺序各取最近 limit 条（默认及上限 50），按父实例去重。PARTIAL 时查看 truncatedStates，按已知父实例补查窗口外记录。WINDOWS_READ 仅表示各窗口未截断，跨状态读取没有事务快照，也无法发现从未写入归集表的计划。
+
+正常等待不报错。子单完成数领先或齐套仍等待时，默认隔 5 秒复读 RUNNING（delay 或 --delay 可设 1–30 秒）。两次一致才建议 PREVIEW_ONE，变化或移出窗口时标记 RECHECK，按父实例重新查询。失败、关联异常等标记 MANUAL_REVIEW。巡检不创建预览、不写业务，后续按[单计划受控补偿](#单计划受控补偿)核对原订阅和金额。

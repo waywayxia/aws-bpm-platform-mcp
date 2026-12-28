@@ -71,3 +71,46 @@ class BudgetStatusTests(TestCase):
                 self.assertEqual(
                     bool(list(folder.rglob("BudgetStatus.java"))), template.endswith("durable")
                 )
+
+    def test_scan_actions(self):
+        self.assertEqual(b.recommendation(dict(self.row, assessment=b.assess(self.row))), "NORMAL")
+        running = dict(self.row, state="RUNNING", waiting=True, ended=False, completed=2)
+        for change, action in [
+            ({}, "RECHECK"),
+            ({"finishedChildren": 2}, "NORMAL"),
+            ({"linksValid": False}, "MANUAL_REVIEW"),
+            ({"state": "FAILED"}, "MANUAL_REVIEW"),
+            ({"exception": True}, "MANUAL_REVIEW"),
+            ({"finishedChildren": 1}, "MANUAL_REVIEW"),
+            ({"waiting": False}, "MANUAL_REVIEW"),
+        ]:
+            row = dict(running, **change)
+            self.assertEqual(b.recommendation(dict(row, assessment=b.assess(row))), action)
+
+    def test_scan_second_read(self):
+        from unittest.mock import patch, AsyncMock
+        import asyncio
+
+        row = dict(
+            self.row, state="RUNNING", waiting=True, ended=False, completed=2, assessment="CHECK_CHILDREN"
+        )
+        empty = dict(items=[], truncated=False)
+        for rows, action in [
+            ([row], "PREVIEW_ONE"),
+            ([], "RECHECK"),
+            ([dict(row, stateWrites=6)], "RECHECK"),
+        ]:
+            pages = [
+                dict(items=[row], truncated=False),
+                empty,
+                dict(items=[], truncated=True),
+                dict(items=rows, truncated=False),
+            ]
+            with patch.object(b, "query", side_effect=pages) as q, patch.object(
+                b.asyncio, "sleep", new_callable=AsyncMock
+            ):
+                result = asyncio.run(b.scan(None, (None, "app")))
+                self.assertEqual(result["findings"][0]["action"], action)
+                self.assertEqual(result["coverage"], "PARTIAL")
+                self.assertEqual(result["truncatedStates"], ["DONE"])
+                self.assertEqual(q.await_count, 4)

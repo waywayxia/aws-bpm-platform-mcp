@@ -159,6 +159,76 @@ async def query(folder, args, expected=None):
     return checked(data, project.app, args)
 
 
+def recommendation(row):
+    if row["assessment"] in ("WAITING_FOR_CHILDREN", "ROLLUP_DONE"):
+        return "NORMAL"
+    if (
+        row["state"] == "RUNNING"
+        and row["waiting"]
+        and not row["ended"]
+        and not row["exception"]
+        and not row["errorType"]
+        and row["linksValid"]
+        and 0 <= row["completed"] <= row["finishedChildren"] <= row["expected"] <= 8
+        and row["expected"] > 0
+    ):
+        return "RECHECK"
+    return "MANUAL_REVIEW"
+
+
+async def scan(folder, expected, limit=50, delay=5):
+    require(type(delay) is int and 1 <= delay <= 30, "INVALID_DELAY")
+    rows = {}
+    partial = []
+
+    async def read(**params):
+        return await query(folder, filters(limit=limit, **params), expected)
+
+    for state in ("RUNNING", "FAILED", "DONE"):
+        page = await read(state=state)
+        if page["truncated"]:
+            partial.append(state)
+        for row in page["items"]:
+            rows[row["parentId"]] = row
+    candidates = {k: v for k, v in rows.items() if recommendation(v) == "RECHECK"}
+    if candidates:
+        await asyncio.sleep(delay)
+        again = await read(state="RUNNING")
+        if again["truncated"] and "RUNNING" not in partial:
+            partial.append("RUNNING")
+        latest = {v["parentId"]: v for v in again["items"]}
+    findings = []
+    for key, row in rows.items():
+        action = recommendation(row)
+        if action == "NORMAL":
+            continue
+        if action == "RECHECK" and latest.get(key) == row:
+            action = "PREVIEW_ONE"
+        findings.append(dict(row, action=action))
+    return dict(
+        appId=expected[1],
+        coverage="PARTIAL" if partial else "WINDOWS_READ",
+        truncatedStates=partial,
+        inspected=len(rows),
+        findings=findings,
+    )
+
+
+async def watch(folder, limit, delay, rounds, interval):
+    require(1 <= rounds <= 100 and 10 <= interval <= 3600, "INVALID_SCHEDULE")
+    project = binding(folder)
+    previous = {}
+    for index in range(rounds):
+        if index:
+            await asyncio.sleep(interval)
+        report = await scan(folder, (project.instance, project.app), limit, delay)
+        current = {r["parentId"]: r for r in report["findings"]}
+        report["findingCount"] = len(current)
+        report["findings"] = [r for k, r in current.items() if previous.get(k) != r]
+        previous = current
+        print(json.dumps(dict(report, round=index + 1), ensure_ascii=False), flush=True)
+
+
 def server(folder):
     project = binding(folder)
     expected = (project.instance, project.app)
@@ -185,6 +255,18 @@ def server(folder):
         except Exception:
             raise ValueError("BUDGET_QUERY_FAILED") from None
 
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+        )
+    )
+    async def budget_rollup_scan(limit: int = 50, delay: int = 5) -> dict:
+        """逐状态只读巡检，每种最多 50 条。疑似漏归集间隔 1–30 秒复查。PREVIEW_ONE 仅建议单计划预览，PARTIAL 表示存在截断。"""
+        try:
+            return await scan(folder, expected, limit, delay)
+        except Exception:
+            raise ValueError("BUDGET_SCAN_FAILED") from None
+
     return mcp
 
 
@@ -196,13 +278,42 @@ def main():
     parser.add_argument("--parent-id")
     parser.add_argument("--idempotency-key")
     parser.add_argument("--state", choices=sorted(STATES))
-    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--scan", action="store_true")
+    parser.add_argument("--rounds", type=int)
+    parser.add_argument("--interval", type=int)
+    parser.add_argument("--delay", type=int)
     args = parser.parse_args()
     try:
+        require(
+            args.scan or all(x is None for x in (args.rounds, args.interval, args.delay)), "SCAN_REQUIRED"
+        )
+        if args.scan:
+            require(
+                not args.stdio
+                and all(x is None for x in (args.parent_id, args.idempotency_key, args.state)),
+                "SCAN_CONFLICT",
+            )
+
+            def option(value, default):
+                return default if value is None else value
+
+            asyncio.run(
+                watch(
+                    args.project,
+                    option(args.limit, 50),
+                    option(args.delay, 5),
+                    option(args.rounds, 1),
+                    option(args.interval, 60),
+                )
+            )
+            return
         if args.stdio:
             server(args.project).run(transport="stdio")
             return
-        values = filters(args.parent_id, args.idempotency_key, args.state, args.limit)
+        values = filters(
+            args.parent_id, args.idempotency_key, args.state, 20 if args.limit is None else args.limit
+        )
         print(json.dumps(asyncio.run(query(args.project, values)), ensure_ascii=False))
     except Exception as exc:
         code = str(exc) if isinstance(exc, ValueError) else getattr(exc, "error_code", None)
