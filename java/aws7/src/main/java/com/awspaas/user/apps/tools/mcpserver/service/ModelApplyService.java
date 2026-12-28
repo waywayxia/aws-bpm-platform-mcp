@@ -90,8 +90,9 @@ public final class ModelApplyService {
     private Map<String, Object> applyLocked(
             UserContext user, Map<String, Object> payload, String planId) {
         BO row = loadPlan(planId);
-        if (ModelBoFields.TYPE_FORM.equalsIgnoreCase(ModelPlanService.text(row.get(ModelBoFields.MODEL_TYPE)))) {
-            String key = "FORM:" + ModelPlanService.text(row.get(ModelBoFields.MODEL_ID));
+        String type = ModelPlanService.text(row.get(ModelBoFields.MODEL_TYPE)).toUpperCase(Locale.ROOT);
+        if (ModelBoFields.TYPE_FORM.equals(type) || ModelBoFields.TYPE_PROCESS.equals(type)) {
+            String key = type + ":" + ModelPlanService.text(row.get(ModelBoFields.MODEL_ID));
             java.util.concurrent.Semaphore lock = ApplyLocks.acquire(key);
             try { return applyChecked(user, payload, planId, row); }
             finally { ApplyLocks.release(key, lock); }
@@ -828,6 +829,11 @@ public final class ModelApplyService {
             throw e;
         }
 
+        // Native validation can take time. Re-read before writing even when another
+        // editor does not participate in this JVM's per-model lock.
+        if (current != null) {
+            verifyBaseline(ModelBoFields.TYPE_PROCESS, operation, modelId, current.checksum(), user.getSessionId());
+        }
         try {
             JSONObject saveEnvelope = platform.callEnvelope(
                     user.getSessionId(), CMD_PROCESS_SAVE, params);
@@ -872,6 +878,10 @@ public final class ModelApplyService {
             }
             if (current!=null && !ProcessVersions7.sameVersion(processProperties(parseDefine(current.content())),processProperties(readBack))) {
                 errors.add("PROCESS_VERSION_CONFLICT: 回读版本或分组与更新前不同，请停止发布并核对版本列表");
+            }
+            if (current != null && fullDefine == null && !hasTasks
+                    && !metadataMatches(define, readBack)) {
+                errors.add("PROCESS_READBACK_MISMATCH: 流程属性或原节点、连线与预期不符，请回读核对，勿重放");
             }
             if (approvalPatch && !ApprovalInsertion7.matchesSaved(define,readBack)) {
                 errors.add("APPROVAL_READBACK_MISMATCH: 节点、菜单、路由、权限、事件或条件线与计划不一致，请核对设计图，勿重复应用");
@@ -1004,6 +1014,17 @@ public final class ModelApplyService {
                     "PROCESS_SKELETON_FAILED", "请核对当前版本 _platform.infra 标准流程及设计器命令返回值");
         }
         return define;
+    }
+
+    static boolean metadataMatches(JSONObject expected, JSONObject actual) {
+        JSONObject left = ProcessGraph7.object(expected.get("processProperties"));
+        JSONObject right = ProcessGraph7.object(actual.get("processProperties"));
+        if (left == null || right == null) return false;
+        for (String key : List.of("categoryName", "processGroupName", "defaultInstanceTitle")) {
+            if (!java.util.Objects.equals(left.get(key), right.get(key))) return false;
+        }
+        return java.util.Objects.equals(expected.get("processName"), actual.get("processName"))
+                && ApprovalInsertion7.matchesSaved(expected, actual);
     }
 
     /**

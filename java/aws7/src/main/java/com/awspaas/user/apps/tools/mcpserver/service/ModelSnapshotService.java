@@ -472,7 +472,7 @@ public final class ModelSnapshotService {
         if (nested instanceof JSONObject object && object.containsKey("elements")) {
             defineObject = object;
         }
-        String defineJson = defineObject.toJSONString();
+
         if (!defineObject.containsKey("elements")) {
             throw new McpServiceException(
                     "INVALID_MODEL_FORMAT", "流程 define 不含 elements: " + modelId);
@@ -482,14 +482,14 @@ public final class ModelSnapshotService {
         // checksum 基于**剔除易变字段后**的规范化字符串：平台每次读取都会重新生成
         // 顶层 `uuid`（已实测：连续两次 discover，只有 uuid 不同，elements/page/
         // processProperties 全部稳定）。若把它计入摘要，基线校验会永远不一致。
-        String stableJson = stableProcessJson(defineObject);
+        String processChecksum = processChecksum(defineObject);
         return new ModelSnapshot(
                 ModelBoFields.TYPE_PROCESS,
                 model.getId(),
                 processName(model),
                 FORMAT_PROCESS_DEFINE,
                 versionOf(model.getVersionNo(), model.getUpdateTime()),
-                checksum(stableJson),
+                processChecksum,
                 defineObject,
                 List.of(),
                 now());
@@ -501,7 +501,7 @@ public final class ModelSnapshotService {
      * <p>当前已知的易变字段只有顶层 {@code uuid}——平台在读取时重新分配，
      * 它与模型内容无关。
      */
-    private static String stableProcessJson(JSONObject define) {
+    static String processChecksum(JSONObject define) {
         JSONObject copy = new JSONObject(true);
         for (Map.Entry<String, Object> entry : define.entrySet()) {
             if (VOLATILE_PROCESS_KEYS.contains(entry.getKey())) {
@@ -509,7 +509,9 @@ public final class ModelSnapshotService {
             }
             copy.put(entry.getKey(), entry.getValue());
         }
-        return copy.toJSONString();
+        // Use the same recursive object ordering as BO/FORM. Arrays, nested ids
+        // and encoded designer payloads remain significant for optimistic locking.
+        return checksum(copy);
     }
 
     /** 读取时会变化的 define 顶层键，不参与摘要。 */

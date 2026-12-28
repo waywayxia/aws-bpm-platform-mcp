@@ -20,6 +20,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from jsonschema import validate
 import first_install_7 as f
+import process_drift_7 as process_drift
 from app_lifecycle import prepare_upload
 from aws_dynamic_mcp.aws_gateway import AwsGatewayClient, AwsGatewayError, GatewaySettings
 from inspect_installed_7 import InstanceInspect
@@ -1018,16 +1019,19 @@ class Project:
         # Designer saves can legitimately update the BO before the whole model set is ready.
         if not self.state.get("baseline"):
             sections = {}
-            baseline = await self.snapshot(call, sections)
-            self.finish(baseline=baseline, processSections=sections)
+            details = {}
+            baseline = await self.snapshot(call, sections, details)
+            self.finish(baseline=baseline, processSections=sections, processFingerprints=details)
         return report
 
-    async def snapshot(self, call, sections):
+    async def snapshot(self, call, sections, details=None):
         checksums = {}
         for key, entry in self.state["models"].items():
             result = await call("model.discover", modelType=entry["type"], modelId=entry["id"])
             checksums[key] = result["checksum"]
             if entry["type"] == "PROCESS":
+                if details is not None:
+                    details[key] = process_drift.fingerprint(result["content"])
                 sections[key] = {
                     name: hashlib.sha256(
                         json.dumps(result["content"].get(name), ensure_ascii=False).encode()
@@ -1062,9 +1066,13 @@ class Project:
                 )
         if self.state.get("baseline"):
             sections = {}
-            current = await self.snapshot(call, sections)
+            details = {}
+            current = await self.snapshot(call, sections, details)
             differences = drift(self.state, current, sections)
             if differences:
+                for key in differences.keys() & details.keys():
+                    before = self.state.get("processFingerprints", {}).get(key)
+                    differences[key].extend(process_drift.explain(before, details[key]))
                 if (
                     record_only
                     and set(differences) == {"process"}

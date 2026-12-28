@@ -16,20 +16,15 @@ public final class ApplyLocks {
     }
 
     public static Semaphore acquire(String planId) {
-        Semaphore lock = LOCKS.computeIfAbsent(planId, key -> new Semaphore(1));
-        if (!lock.tryAcquire()) {
-            throw new McpServiceException("PLAN_BUSY", "同一计划正在应用: " + planId);
+        Semaphore lock = new Semaphore(0);
+        if (LOCKS.putIfAbsent(planId, lock) != null) {
+            throw new McpServiceException("PLAN_BUSY", "同一计划或模型正在应用");
         }
         return lock;
     }
 
     public static void release(String planId, Semaphore lock) {
-        try {
-            lock.release();
-        } finally {
-            if (lock.availablePermits() == 1) {
-                LOCKS.remove(planId, lock);
-            }
-        }
+        // Remove only this owner. Never re-open a permit before removing its key.
+        LOCKS.remove(planId, lock);
     }
 }
