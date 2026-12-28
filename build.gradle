@@ -25,6 +25,9 @@ subprojects {
     test {
         useJUnitPlatform()
         def catalog = rootProject.file("contracts/${project.name}.json")
+        def schemas = rootProject.file('contracts/' + project.name + '-schemas.json')
+        inputs.file(schemas)
+        systemProperty 'schemas', schemas.absolutePath
         inputs.file(catalog)
         systemProperty 'catalog', catalog.absolutePath
     }

@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.17 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.18 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -161,7 +161,7 @@ delivery7 models --apply
 
 ### 归集任务只读 MCP
 
-v0.1.17 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
+v0.1.18 的 [BudgetStatus](../delivery/templates/BudgetStatus.java.in) 只读当前应用绑定的归集表。旧持久版测试工程先核对 `audit`，将模板中的 `@APP@` 替换为工程应用 ID，保存到 `src/main/java/<应用包路径>/controller/BudgetStatus.java`，按原流程 `build` 和 `deploy`。保留原有状态、模型和业务 JAR 备份，不重新初始化或重办预算。普通年度预算不具备这张表。
 
 在运行包根目录执行以下命令。`project` 指向已部署的持久版工程，连接使用本机同实例的管理员登记项。单次查询和独立 stdio 服务使用[同一入口](../python/examples/budget_status_7.py)。该服务单独配置，一个进程绑定一个工程，发布 `budget_rollup_status` 和 `budget_rollup_scan`。原 Java MCP 1.0.4 的 50 项工具清单不变。
 
