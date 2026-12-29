@@ -17,7 +17,7 @@ final class FormReadbackSupport {
             if(field.getBooleanValue("isSysField"))continue;
             JSONObject found=actual.get(field.getString("fieldName"));
             if(found==null){report.mismatch("fields."+field.getString("fieldName"));continue;}
-            for(String key:List.of("id","componentId"))report.check("fields."+field.getString("fieldName")+"."+key,field.get(key),found.get(key));
+            for(String key:List.of("id","componentId","label"))report.check("fields."+field.getString("fieldName")+"."+key,field.get(key),found.get(key));
             for(String key:List.of("display","readonly","required"))report.check("fields."+field.getString("fieldName")+".security."+key,state(field,key),state(found,key));
         }
         Map<String,JSONObject> actualGrids=byKey(observed.getJSONArray("grids"),"boDefId");
@@ -26,15 +26,22 @@ final class FormReadbackSupport {
             if(found==null){report.mismatch("grids."+grid.getString("boDefId"));continue;}
             for(String key:List.of("id","boDefName"))report.check("grids."+grid.getString("boDefId")+"."+key,grid.get(key),found.get(key));
             Map<String,JSONObject> columns=byName(found.getJSONArray("columnModel"));
+            report.check("gridColumns.order",businessNames(grid),businessNames(found));
             for(JSONObject col:byName(grid.getJSONArray("columnModel")).values()) {
                 if(col.getBooleanValue("isSysField"))continue;
                 JSONObject match=columns.get(col.getString("fieldName"));
                 if(match==null){report.mismatch("gridColumns."+col.getString("fieldName"));continue;}
-                for(String key:List.of("id","componentId","readonly","required","isDisplay"))
+                for(String key:List.of("id","componentId","label","readonly","required","isDisplay"))
                     if(col.containsKey(key))report.check("gridColumns."+col.getString("fieldName")+"."+key,col.get(key),match.get(key));
             }
         }
         return report.verified();
+    }
+    private static List<String> businessNames(JSONObject grid) {
+        List<String> names=new ArrayList<>();
+        if(grid.getJSONArray("columnModel")!=null) for(Object raw:grid.getJSONArray("columnModel"))
+            if(raw instanceof JSONObject col && !col.getBooleanValue("isSysField")) names.add(col.getString("fieldName"));
+        return names;
     }
     private static JSONObject event(JSONObject fc) {
         JSONObject event=fc.getJSONObject("event");if(event!=null&&!event.isEmpty())return event;

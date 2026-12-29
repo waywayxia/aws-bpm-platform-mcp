@@ -272,3 +272,11 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 输出的 element 后缀使用元素 ID 的摘要前缀。laneOrder 表示同一泳道成员顺序变化，laneMembers 表示成员变化，revision 包括版本和修改时间。SAME_CONTENT 只说明对比输入剔除顶层 uuid 并排序对象键后相同。NO_DETAIL_BASELINE 表示旧工程没有细分摘要。TRUNCATED 表示结果超过 30 项。原始定义只在本机受控目录短期保留。诊断不改写基线，也不放行 MODEL_DRIFT。
 
 同一 JVM 内按具体流程定义 ID 限制并发保存。原生校验后、保存前复读服务端基线。PLAN_BUSY 先回读，STALE_BASELINE 重新规划。仅改流程属性时还会回读检查名称、分类、分组名、默认标题和审批图。PROCESS_READBACK_MISMATCH 表示已发生保存但结果不符，停止发布，核对实际版本和节点后再决定修正方式。原生设计器并不参与 JVM 锁，最后读取和实际写入仍非原子操作。
+
+### 存量表单增量更新
+
+本节针对 7.1GA 开发源码，不代表已发布的 v0.1.18 安装包。FORM UPDATE 的计划记录当前表单和已绑定 BO 摘要。校验时与保存前核对，旧计划没有关联 BO 基线时须重建。不要用其他表单的 baselineFormId 作为更新底稿。
+
+- 新增物理列先单独 BO UPDATE，核对字段类型、长度和其余列，再重新读取表单，按实际设计器布局编制新计划。只在表单请求里传入不存在的主 BO 字段会返回 FORM_BO_FIELD_MISSING。不要将默认文本控件直接替换成另一组件类型。
+- 仅修改已绑定子表的 gridSetting 时省略 fields。显式 fields 仍表示完整业务列清单，不能只交一列；空清单拒绝。只传 name 时保留已有列的标题、组件和长度。脚本增量用 scriptPatch。
+- STALE_BASELINE 时对照主表和所有子表，不只看表单摘要。PARTIAL 表示不能确认完整成功，先回读控件、布局和 BO，再决定如何修复，不重放原请求。见 [Java 回归](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/FormIncrement7Test.java)。

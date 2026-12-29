@@ -388,6 +388,10 @@ public final class FormDefineBuilder {
             }
         }
 
+        if (existing != null && !spec.containsKey("fields")) return grid;
+        if (existing != null && (!(spec.get("fields") instanceof JSONArray entries) || entries.isEmpty()))
+            throw new McpServiceException("UNSUPPORTED_FORM_CHANGE","子表列清单为空，请省略 fields 保留原列");
+
         JSONArray columns = new JSONArray();
         for (Object element : array(base.get("columnModel"))) {
             if (element instanceof JSONObject column
@@ -421,8 +425,10 @@ public final class FormDefineBuilder {
             if (name.isEmpty()) {
                 throw new McpServiceException("INVALID_ARGUMENT", "子表字段缺少 name");
             }
-            String label = firstNonEmpty(text(field.get("title")), name);
             JSONObject existingColumn = existingColumns.get(name);
+            if (kept.contains(name)) throw new McpServiceException("INVALID_ARGUMENT","子表重复列");
+            String label = firstNonEmpty(text(field.get("title")),
+                    existingColumn == null ? "" : text(existingColumn.get("label")), name);
             JSONObject column = JSON.parseObject(JSON.toJSONString(
                     existingColumn != null ? existingColumn : bizTemplate));
             column.remove("columnModel");
@@ -438,7 +444,10 @@ public final class FormDefineBuilder {
                     ? null : typeDefaults(field, childBoItem, null);
             String componentId = firstNonEmpty(
                     declaredComponent,
+                    existingColumn == null ? "" : text(existingColumn.get("componentId")),
                     inferred == null ? "" : inferred.componentId());
+            if (existingColumn != null && !componentId.equals(text(existingColumn.get("componentId"))))
+                throw new McpServiceException("UNSUPPORTED_FORM_CHANGE","已有子表列不能隐式切换组件");
             if (!componentId.isEmpty()) {
                 column.put("componentId", componentId);
                 JSONObject cs = column.getJSONObject("componentSetting");
@@ -448,7 +457,7 @@ public final class FormDefineBuilder {
                     cs = JSON.parseObject(cs.toJSONString());
                 }
                 // 组件换了类型时，旧组件的专属设置不再适用
-                if (!componentId.equals(text(bizTemplate == null
+                if (existingColumn == null && !componentId.equals(text(bizTemplate == null
                         ? null : bizTemplate.get("componentId")))) {
                     cs = new JSONObject(true);
                 }
@@ -456,6 +465,7 @@ public final class FormDefineBuilder {
             }
             String fieldType = firstNonEmpty(
                     upper(text(field.get("type"))), upper(text(field.get("columnType"))),
+                    existingColumn == null ? "" : text(existingColumn.get("fieldType")),
                     inferred == null ? "" : inferred.fieldType());
             if (fieldType.isEmpty() && !componentId.isEmpty()) {
                 fieldType = typeOfComponent(componentId);
@@ -464,6 +474,7 @@ public final class FormDefineBuilder {
                 column.put("fieldType", fieldType);
             }
             String length = text(field.get("length"));
+            if (length.isEmpty() && existingColumn != null) length = text(existingColumn.get("fieldLength"));
             if (length.isEmpty()) {
                 length = defaultLength(fieldType);
             }
@@ -494,6 +505,9 @@ public final class FormDefineBuilder {
             for (String state : List.of("readonly", "required", "isDisplay"))
                 if (field.containsKey(state)) column.put(state, field.getBooleanValue(state));
             if (field.containsKey("readonly")) column.put("editable", !field.getBooleanValue("readonly"));
+            JSONObject security=column.getJSONObject("security");
+            if (security!=null) for (String flag : List.of("readonly","required","isDisplay"))
+                if (field.containsKey(flag)) security.put("isDisplay".equals(flag)?"display":flag,field.getBooleanValue(flag));
             JSONObject setting = column.getJSONObject("componentSetting");
             if (setting == null) {
                 setting = new JSONObject(true);

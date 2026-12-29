@@ -469,6 +469,10 @@ public final class ModelApplyService {
         requireAppAllowed(appId);
 
         String baselineFormId = ModelPlanService.text(minimal.get("baselineFormId"));
+        if (current != null && !baselineFormId.isEmpty() && !baselineFormId.equals(modelId))
+            throw new McpServiceException("FORM_BASELINE_REQUIRED","增量更新只能使用目标表单自身的基线");
+        if (current != null && !appId.equals(((JSONObject) current.content()).getString("appId")))
+            throw new McpServiceException("UNSUPPORTED_FORM_CHANGE","不可跨应用更新表单");
         if (baselineFormId.isEmpty() && !ModelBoFields.OP_CREATE.equals(operation)) {
             baselineFormId = modelId;
         }
@@ -587,6 +591,11 @@ public final class ModelApplyService {
         List<String> errors = new ArrayList<>();
         List<String> warnings = new ArrayList<>(built.defaults());
         gridOptionWarnings(resolvedGrids, warnings);
+        if (current != null) {
+            ModelSnapshot latest = verifyBaseline(ModelBoFields.TYPE_FORM, operation, modelId, current.checksum(), user.getSessionId());
+            FormBoGuard7.verifyDependencies(ModelPlanService.storedPlan(row), FormBoGuard7.dependencies(snapshots,latest));
+            FormBoGuard7.requireExisting(bo.getJSONObject("items").keySet(),expectedBoFields);
+        }
         try {
             platform.call(user.getSessionId(), CMD_FORM_SAVE, params);
         } catch (McpServiceException e) {

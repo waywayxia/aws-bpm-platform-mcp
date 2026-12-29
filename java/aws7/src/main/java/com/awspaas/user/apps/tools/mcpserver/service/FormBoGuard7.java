@@ -30,6 +30,31 @@ final class FormBoGuard7 {
         return names(((JSONObject) JSON.toJSON(content)).get("items"), "name");
     }
 
+    static void requireExisting(Collection<String> existing, Set<String> requested) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String column : existing) names.add(column.toUpperCase(Locale.ROOT));
+        if (!names.containsAll(requested)) throw new McpServiceException("FORM_BO_FIELD_MISSING",
+                "请先单独扩展主 BO 并回读，再重新规划表单字段和布局");
+    }
+
+    static JSONObject dependencies(ModelSnapshotService snapshots,
+            com.awspaas.user.apps.tools.mcpserver.model.ModelSnapshot form) {
+        JSONObject result = new JSONObject(true);
+        for (var ref : form.relatedModels()) {
+            String id = ModelPlanService.text(ref.get("modelId"));
+            if (id.isEmpty() || !Boolean.TRUE.equals(ref.get("available")))
+                throw new McpServiceException("STALE_BASELINE","表单关联 BO 不可用");
+            result.put(id, snapshots.discover("BO",id).checksum());
+        }
+        if (result.isEmpty()) throw new McpServiceException("STALE_BASELINE","表单缺少关联 BO");
+        return result;
+    }
+
+    static void verifyDependencies(JSONObject plan, JSONObject current) {
+        if (plan == null || !current.equals(plan.getJSONObject("formBoChecksums")))
+            throw new McpServiceException("STALE_BASELINE","关联 BO 已变化或缺少基线，请重新规划表单");
+    }
+
     static void protect(Collection<String> existing, Set<String> candidate) {
         Set<String> missing = new LinkedHashSet<>();
         for (String column : existing) {

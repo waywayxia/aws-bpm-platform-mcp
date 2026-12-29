@@ -199,6 +199,23 @@ public final class ModelPlanService {
         stored.put("operation", operation);
         stored.put("baseVersion", base == null ? "" : base.version());
         stored.put("baseChecksum", base == null ? "" : base.checksum());
+        if (ModelBoFields.TYPE_FORM.equalsIgnoreCase(modelType) && ModelBoFields.OP_UPDATE.equals(operation)) {
+            JSONObject request = (JSONObject) JSON.toJSON(requested);
+            if (request.containsKey("fields")) {
+                JSONObject content = (JSONObject) base.content();
+                String main = "";
+                for (Object raw : content.getJSONArray("items")) {
+                    JSONObject item = (JSONObject)raw;
+                    if (!item.getBooleanValue("grid")) {
+                        if (!main.isEmpty()) throw new McpServiceException("AMBIGUOUS_FORM","主表绑定不唯一");
+                        main = text(item.get("boModelId"));
+                    }
+                }
+                FormBoGuard7.requireExisting(FormBoGuard7.snapshot(snapshots.discover("BO",main).content()),
+                        FormBoGuard7.names(request.get("fields"),"name"));
+            }
+            stored.put("formBoChecksums", FormBoGuard7.dependencies(snapshots,base));
+        }
         stored.put("requested", requested);
         stored.put("desired", desired);
         stored.put("changes", changes.stream().map(ModelChange::toWireValue).toList());
@@ -351,6 +368,15 @@ public final class ModelPlanService {
             status = ModelBoFields.STATUS_VALIDATED;
         }
 
+        if (ModelBoFields.STATUS_VALIDATED.equals(status) && ModelBoFields.TYPE_FORM.equals(modelType)
+                && ModelBoFields.OP_UPDATE.equals(operation)) {
+            try {
+                FormBoGuard7.verifyDependencies(storedPlan(row),FormBoGuard7.dependencies(snapshots,current));
+            } catch (McpServiceException ex) {
+                status=ModelBoFields.STATUS_STALE_BASELINE;
+                errors.add("STALE_BASELINE: 请回读表单和关联 BO 后重新规划");
+            }
+        }
         if(ModelBoFields.STATUS_VALIDATED.equals(status) && ModelBoFields.TYPE_DW.equals(modelType)) {
             try {
                 JSONObject stored=storedPlan(row);
