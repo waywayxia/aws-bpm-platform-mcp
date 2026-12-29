@@ -1417,6 +1417,12 @@ public final class ModelApplyService {
         } else {
             warnings.add(minimal.getBooleanValue("replaceFields") ? "显式replaceFields=true：未列字段将被移除，确认数据演进方案" : "BO增量保存：已补齐未列字段及原生标识，避免平台整表替换删除字段");
         }
+        JSONObject related=null;
+        if (current!=null && ModelBoFields.OP_UPDATE.equals(operation)) {
+            related=ModelPlanService.storedPlan(row).getJSONObject("boDependencies");
+            BoImpactGuard7.requireSame(related,BoImpactGuard7.capture(user,current));
+            verifyBaseline("BO",operation,boDefId,current.checksum(),user.getSessionId());
+        }
         try {
             platform.call(user.getSessionId(), CMD_BO_SAVE, save);
         } catch (McpServiceException e) {
@@ -1428,8 +1434,17 @@ public final class ModelApplyService {
         String checksum = "";
         boolean verified = false;
         try {
-            checksum = snapshots.discover(ModelBoFields.TYPE_BO, boDefId).checksum();
-            verified = true;
+            ModelSnapshot after=snapshots.discover(ModelBoFields.TYPE_BO,boDefId);
+            checksum=after.checksum();
+            if(related!=null) {
+                try {
+                    BoImpactGuard7.compare(related,BoImpactGuard7.capture(user,after),errors);
+                    if(errors.isEmpty()) warnings.add("BO_RELATED_VERIFIED: "+BoImpactGuard7.summary(related));
+                } catch(RuntimeException ex) {
+                    errors.add("BO_IMPACT_UNVERIFIED: 已保存，请回读关联表单、流程和视图，勿重放");
+                }
+            }
+            verified = errors.isEmpty();
         } catch (McpServiceException e) {
             errors.add("CACHE_NOT_VERIFIED: 保存后无法回读 BO: " + e.getMessage());
         }

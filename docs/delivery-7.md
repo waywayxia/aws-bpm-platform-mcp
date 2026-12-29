@@ -280,3 +280,11 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 - 新增物理列先单独 BO UPDATE，核对字段类型、长度和其余列，再重新读取表单，按实际设计器布局编制新计划。只在表单请求里传入不存在的主 BO 字段会返回 FORM_BO_FIELD_MISSING。不要将默认文本控件直接替换成另一组件类型。
 - 仅修改已绑定子表的 gridSetting 时省略 fields。显式 fields 仍表示完整业务列清单，不能只交一列；空清单拒绝。只传 name 时保留已有列的标题、组件和长度。脚本增量用 scriptPatch。
 - STALE_BASELINE 时对照主表和所有子表，不只看表单摘要。PARTIAL 表示不能确认完整成功，先回读控件、布局和 BO，再决定如何修复，不重放原请求。见 [Java 回归](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/FormIncrement7Test.java)。
+
+### 实体 BO 更新与关联检查
+
+7.1GA 开发源码在实体 BO 字段 UPDATE 的计划、校验、保存前和保存后调用[关联检查](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/BoImpactGuard7.java)。新建、删除、索引和 BO 视图变更走各自路径。当前公开安装包 v0.1.18 未包含此改动。
+
+- 计划的 impact.relatedModels 给出 forms、processes、windows 数量。管理员可用 model.impact 按 BO 实体全名查看同应用静态引用。动态 SQL、脚本拼接、跨应用、移动端及全局事件需要另查。扫描有缺口时先查 coverage.gaps。未解析线索见 coverage.unresolved。
+- 旧计划缺关联基线或关联清单、摘要改变时，重新读取并规划。BO_IMPACT_INCOMPLETE 表示无法完成校验，可能由同应用中其他模型读取失败引起。
+- 保存后的 BO_RELATED_DRIFT 标明关联模型及变化类型。BO_IMPACT_UNVERIFIED 表示保存后的复查未完成。两者都按 PARTIAL 处理，saved=true 时先回读实际设计，避免重放。字段标签同步等预期变化也可能触发提示。请用 form.describe 核对列的 required、readonly、display 和事件，再决定是否另建修复计划。检查不自动回滚，也不提供跨模型原子锁。

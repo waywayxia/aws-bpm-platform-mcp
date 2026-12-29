@@ -35,6 +35,16 @@ public final class ModelImpact7 implements McpActionHandler {
         if (app.isEmpty() || !ApplyPolicy.isAppAllowed(app)) throw new McpServiceException("FORBIDDEN","BO 超出应用范围");
         return new Scan(snapshots,app,user.getSessionId(),new ImpactReferences7(name,snapshot.modelId(),field)).run(snapshot,bo);
     }
+    static JSONObject guardScan(UserContext user,ModelSnapshot base) {
+        if (user==null || !SDK.getPermAPI().isSystemAdministrator(user.getUID()))
+            throw new McpServiceException("FORBIDDEN","影响分析需要系统管理员");
+        JSONObject bo=(JSONObject)base.content();String app=text(bo,"appId");
+        if (app.isEmpty() || !ApplyPolicy.isAppAllowed(app)) throw new McpServiceException("FORBIDDEN","BO 超出应用范围");
+        Scan scan=new Scan(new ModelSnapshotService(),app,user.getSessionId(),
+                new ImpactReferences7(identifier(base.modelName()),base.modelId(),""));
+        scan.guard=true;
+        return scan.run(base,bo);
+    }
     static String identifier(String value) {
         if (!value.matches("[a-zA-Z_][a-zA-Z_0-9]{0,127}")) throw new McpServiceException("INVALID_ARGUMENT","请使用 BO 全名或单个字段名");
         return value.toUpperCase(Locale.ROOT);
@@ -71,6 +81,7 @@ public final class ModelImpact7 implements McpActionHandler {
         private final JSONObject scanned=new JSONObject(true);
         private final long deadline=System.nanoTime()+14_000_000_000L;
         private final JSONArray constraints=new JSONArray(), unresolved=new JSONArray();
+        private boolean guard;
         private long unfinished;
         private int counted;
         Scan(ModelSnapshotService snapshots,String app,String sid,ImpactReferences7 match) {
@@ -160,6 +171,10 @@ public final class ModelImpact7 implements McpActionHandler {
                 else unresolved.add(item("SCAN_LIMIT","formDefId",fid,"target",issue.get("target"),"reason",code));
             }
             JSONObject result=match.form(described,fc);
+            if (guard && (direct || result!=null)) {
+                String hash=ModelSnapshotService.checksum(List.of(snapshot.checksum(),described));
+                (direct?minimal:result).put("designHash",hash);
+            }
             if (result==null) return;
             result.put("checksum",snapshot.checksum());
             if (direct) minimal.putAll(result);else forms.add(result);
@@ -225,6 +240,10 @@ public final class ModelImpact7 implements McpActionHandler {
             if(def.getTaskList()!=null) for(ActivityModel task:def.getTaskList()) events(events,"task",task.getId(),task.getExecutionListeners());
             events.sort(Comparator.comparing(o->text((JSONObject)o,"taskId")+text((JSONObject)o,"event")));
             result.put("reviewEvents",events);
+            if (guard) {
+                result.put("designHash",snapshots.discover("PROCESS",id,sid).checksum());
+                processes.add(result);return;
+            }
             try {
                 long n=SDK.getProcessQueryAPI().processDefId(id).unfinished().count();
                 result.put("unfinishedCount",n);unfinished+=n;counted++;
@@ -236,10 +255,14 @@ public final class ModelImpact7 implements McpActionHandler {
             for (ListenerModel listener:listeners.values()) out.add(item("JAVA_EVENT","scope",scope,"taskId",task,"event",listener.getEvent(),"clazz",listener.getClazz()));
         }
         private void window(String id) {
-            JSONObject view=(JSONObject)snapshots.discover("DW",id).content();
+            ModelSnapshot snapshot=snapshots.discover("DW",id);
+            JSONObject view=(JSONObject)snapshot.content();
             if (!app.equals(text(view,"appId"))) throw new McpServiceException("APP_MISMATCH","数据窗口应用不一致");
             JSONObject result=match.window(id,view);
-            if (result!=null) windows.add(result);
+            if (result!=null) {
+                if(guard) result.put("designHash",snapshot.checksum());
+                windows.add(result);
+            }
             DWModel model=DWCache.getInstance().getModelByDwViewId(id);DataViewModel dw=model.getViewById(id);
             if (dw.getDatagrid()==null) {gap("DW",id,"NO_DATAGRID");return;}
             String scope=dw.getDatagrid().getExtendsql(),source=dw.getDatagrid().getDatasource();

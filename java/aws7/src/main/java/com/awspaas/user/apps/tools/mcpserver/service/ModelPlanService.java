@@ -216,6 +216,11 @@ public final class ModelPlanService {
             }
             stored.put("formBoChecksums", FormBoGuard7.dependencies(snapshots,base));
         }
+        JSONObject related=null;
+        if (BoImpactGuard7.applies(modelType,operation,requested,base)) {
+            related=BoImpactGuard7.capture(user,base);
+            stored.put("boDependencies",related);
+        }
         stored.put("requested", requested);
         stored.put("desired", desired);
         stored.put("changes", changes.stream().map(ModelChange::toWireValue).toList());
@@ -288,7 +293,9 @@ public final class ModelPlanService {
         if (joint != null) {
             result.put("joint", joint);
         }
-        result.put("impact", impact(operation, changes));
+        JSONObject preview=impact(operation,changes);
+        if (related!=null) preview.put("relatedModels",BoImpactGuard7.summary(related));
+        result.put("impact", preview);
         result.put("warnings", planWarnings);
         result.put("requiresConfirmation", requiresConfirmation);
         result.put("confirmToken", confirmToken);
@@ -368,6 +375,16 @@ public final class ModelPlanService {
             status = ModelBoFields.STATUS_VALIDATED;
         }
 
+        if (ModelBoFields.STATUS_VALIDATED.equals(status) && "BO".equals(modelType) && "UPDATE".equals(operation)) {
+            JSONObject saved=storedPlan(row);
+            if(BoImpactGuard7.applies(modelType,operation,saved.get("requested"),current)) {
+                try { BoImpactGuard7.requireSame(saved.getJSONObject("boDependencies"),BoImpactGuard7.capture(user,current)); }
+                catch(McpServiceException ex) {
+                    status=ModelBoFields.STATUS_STALE_BASELINE;
+                    errors.add(ex.errorCode()+": 关联基线复核失败，请重新读取影响范围");
+                }
+            }
+        }
         if (ModelBoFields.STATUS_VALIDATED.equals(status) && ModelBoFields.TYPE_FORM.equals(modelType)
                 && ModelBoFields.OP_UPDATE.equals(operation)) {
             try {
