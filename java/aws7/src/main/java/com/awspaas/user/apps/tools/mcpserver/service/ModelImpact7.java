@@ -49,6 +49,25 @@ public final class ModelImpact7 implements McpActionHandler {
         if (!value.matches("[a-zA-Z_][a-zA-Z_0-9]{0,127}")) throw new McpServiceException("INVALID_ARGUMENT","请使用 BO 全名或单个字段名");
         return value.toUpperCase(Locale.ROOT);
     }
+    // Relevance is form-level evidence only. An unmatched form may still use dynamic SQL.
+    static JSONObject classifyIssues(JSONArray unresolved, Map<String,String> bindings) {
+        JSONObject counts = new JSONObject(true);
+        for (String scope : List.of("direct", "indirect", "reviewOnly", "unmatched")) counts.put(scope,0);
+        for (Object raw : unresolved) {
+            JSONObject issue = (JSONObject) raw;
+            String binding = bindings.get(text(issue,"formDefId"));
+            String scope = switch (binding == null ? "" : binding) {
+                case "bound", "main", "grid" -> "direct";
+                case "indirect" -> "indirect";
+                case "reviewOnly" -> "reviewOnly";
+                default -> "unmatched";
+            };
+            issue.put("formScope",scope);
+            counts.put(scope,counts.getIntValue(scope)+1);
+        }
+        return counts;
+    }
+
     static JSONObject summarize(JSONArray forms,JSONArray processes,JSONArray windows) {
         JSONObject counts=new JSONObject(true);
         counts.put("forms",forms.size());counts.put("definitions",processes.size());counts.put("windows",windows.size());
@@ -102,9 +121,10 @@ public final class ModelImpact7 implements McpActionHandler {
             result.put("target",target);bos.put(match.boId,bo);
             scan("BO",this::bo);scan("FORM",this::form);scan("PROCESS",this::process);scan("DW",this::window);
             JSONObject coverage=new JSONObject(true);coverage.put("scope","owningApp");coverage.put("scanned",scanned);coverage.put("gaps",gaps);
+            coverage.put("unresolvedByFormScope",classifyIssues(unresolved,connections));
             coverage.put("countsCompleteForMatches",counted==processes.size());
             coverage.put("scanFinished",gaps.isEmpty());coverage.put("unresolved",unresolved);coverage.put("countedDefinitions",counted);coverage.put("knownUnfinished",unfinished);
-            coverage.put("limits",Arrays.asList("仅所属应用缓存和 7 PC 设计器配置，跨应用、移动端、外部服务与全局事件未扫描。",
+            coverage.put("limits",Arrays.asList("formScope 为表单级关联，不能据此断言问题命中某字段或排除动态引用。","仅所属应用缓存和 7 PC 设计器配置，跨应用、移动端、外部服务与全局事件未扫描。",
                     "review 是静态线索，未执行脚本、取数 SQL 或反编译事件。动态拼接、间接计算和自定义映射需另查。",
                     "未办结数按关联定义统计，含未到目标节点的实例，不代表均受影响。无命中不等于可以删除。"));
             result.put("summary",summarize(forms,processes,windows));result.put("constraints",constraints);

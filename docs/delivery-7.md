@@ -296,3 +296,7 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 ### 网格字典列来源核对
 
 7.1GA 开发源码的 form.describe 对本地 AWSDBData 取数配置做静态解析。简单单表沿用 sourceBo。带别名或联表时检查 source.columns 各项的 sourceBo、sourceField、name 和 targetName。model.impact 按物理字段反查时，DICTIONARY_SOURCE 中 column 为物理列，output 为查询结果名，target 为回填目标。重复别名、计算列和无法确定来源的列不推断。SQL_SOURCE_PARTIAL 表示只有部分列可确认，SQL_SOURCE_UNRESOLVED 表示没有确认直接来源。另查 review 中的过滤和表达式线索。此功能不执行 SQL 或公式，不改变字典创建入口的限制。见[解析器](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7.java)和[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7Test.java)。
+
+### 影响分析中的表单关联范围
+
+7.1GA 开发源码的 model.impact 在 coverage.unresolved 每项上增加 formScope，并在 coverage.unresolvedByFormScope 汇总提示条数。direct 表示该表单直接绑定目标 BO，indirect 表示存在可识别的间接引用，reviewOnly 表示只有静态线索，unmatched 表示本次未识别到该表单与目标的关联。表单级命中不证明该提示涉及指定字段。未命中也不能排除动态依赖。原始提示保留，扫描缺口仍看 coverage.gaps，写入前的完整性要求不变。旧版没有这些字段时按 formDefId 与 forms[].binding 核对。见 [分类实现](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/ModelImpact7.java)及[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/ModelImpact7Test.java)。

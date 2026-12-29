@@ -6,6 +6,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModelImpact7Test {
     private final ImpactReferences7 match=new ImpactReferences7("BO_DETAIL","d","QTY");
+    @Test void unresolvedStaysVisibleAndIsGroupedByForm() {
+        JSONArray issues=JSON.parseArray("[{formDefId:'a',reason:'X'},{formDefId:'a',reason:'Y'},{formDefId:'b'},{formDefId:'c'},{formDefId:'d'},{formDefId:'e'}]");
+        JSONObject counts=ModelImpact7.classifyIssues(issues,java.util.Map.of("a","main","b","grid","c","indirect","d","reviewOnly"));
+        assertEquals(6,issues.size());
+        assertEquals(3,counts.getIntValue("direct"));
+        assertEquals(1,counts.getIntValue("indirect"));
+        assertEquals(1,counts.getIntValue("reviewOnly"));
+        assertEquals(1,counts.getIntValue("unmatched"));
+        assertEquals("unmatched",issues.getJSONObject(5).getString("formScope"));
+        assertEquals("X",issues.getJSONObject(0).getString("reason"));
+    }
     @Test void exactNames() {
         assertEquals("QTY",ModelImpact7.identifier("Qty"));
         assertThrows(McpServiceException.class,()->ModelImpact7.identifier("ITEM.QTY"));
