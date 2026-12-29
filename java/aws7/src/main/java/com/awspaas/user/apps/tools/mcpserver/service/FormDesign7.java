@@ -150,22 +150,41 @@ final class FormDesign7 {
         }
         src.putAll(pick(dict,"dictTitle","page","isPaging"));
         JSONObject dataSource=obj(dict,"dataSourceConfig");src.put("sourceType",text(dataSource,"dataSourceType"));
-        String sql=text(obj(dataSource,"sqlDataSetting"),"sql");
+        JSONObject settingsSql=obj(dataSource,"sqlDataSetting");
+        String sql=text(settingsSql,"sql");
+        GridProjection7.Projection projection=null;
         if (!sql.isEmpty()) {
             src.put("sqlChecksum",ModelSnapshotService.checksum(sql));
             Matcher simple=SIMPLE_SQL.matcher(sql);
-            if (simple.matches() && (impact==null || ImpactReferences7.directProjection(sql))) src.put("sourceBo",simple.group(1));
-            else {
-                issue(issues,"SQL_SOURCE_UNRESOLVED",ref,"非简单单表 SQL，未推断来源");
+            boolean local="local".equals(text(settingsSql,"type")) && "AWSDBData".equals(text(settingsSql,"value"));
+            boolean legacy=text(settingsSql,"type").isEmpty() && text(settingsSql,"value").isEmpty();
+            if ((legacy || local) && simple.matches() && ImpactReferences7.directProjection(sql)) {
+                src.put("sourceBo",simple.group(1));
+            } else {
+                if (local && "sqlDataSource".equals(text(dataSource,"dataSourceType")))
+                    projection=GridProjection7.project(sql);
+                // Predicate and expression dependencies remain review leads.
                 if (impact!=null && impact.mentionsBo(sql) && (impact.whole || impact.mentions(sql) || sql.contains("*")))
                     src.put("sqlReview",true);
             }
         }
         JSONArray columns=new JSONArray();src.put("columns",columns);
+        int traced=0;
         for (Object raw:array(dict,"columnFields")) if (raw instanceof JSONObject column) {
             String dest=text(column,"targetName");
-            columns.add(pick(column,"name","targetName","title","hidden","filter"));
+            JSONObject mapping=pick(column,"name","targetName","title","hidden","filter");
+            if (projection!=null) {
+                var origin=projection.lookup(text(column,"name"));
+                if (origin!=null) {
+                    mapping.put("sourceBo",origin.table());mapping.put("sourceField",origin.field());traced++;
+                }
+            }
+            columns.add(mapping);
             if (!dest.isEmpty() && !fields.contains(dest)) issue(issues,"UNKNOWN_MAPPING",ref,"回填目标不在本表字段清单");
+        }
+        if (!sql.isEmpty() && !src.containsKey("sourceBo")) {
+            if (traced==0) issue(issues,"SQL_SOURCE_UNRESOLVED",ref,"未确认直接投影列来源");
+            else if (traced<columns.size()) issue(issues,"SQL_SOURCE_PARTIAL",ref,"部分输出列为表达式或来源不明确，按列核对");
         }
     }
     private static final Pattern SIMPLE_SQL=Pattern.compile("(?i)SELECT\\s+[a-z0-9_, ]+\\s+FROM\\s+(BO_[a-z0-9_]+)(?:\\s+ORDER BY\\s+[a-z0-9_, ]+)?");

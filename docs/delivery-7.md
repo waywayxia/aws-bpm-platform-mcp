@@ -292,3 +292,7 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 ### 子表空规则导致影响扫描失败
 
 7.1GA 的 FORM 快照可读但 PC 设计器返回 500 时，开发版会检查子表 ruleControl。发现空数组时，form.describe 和 model.impact 的 coverage.gaps 会提示 FORM_GRID_EMPTY_RULE_ARRAY。先核对原生设计器日志，扫描仍保留缺口，读取不会改写模型。只在确认规则为空并备份后，才按具体表单和子项修复为对象。非空数组不得直接清空。修复后复查表单、影响范围和新计划。参见[错误分类测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/FormDescribe7Test.java)。
+
+### 网格字典列来源核对
+
+7.1GA 开发源码的 form.describe 对本地 AWSDBData 取数配置做静态解析。简单单表沿用 sourceBo。带别名或联表时检查 source.columns 各项的 sourceBo、sourceField、name 和 targetName。model.impact 按物理字段反查时，DICTIONARY_SOURCE 中 column 为物理列，output 为查询结果名，target 为回填目标。重复别名、计算列和无法确定来源的列不推断。SQL_SOURCE_PARTIAL 表示只有部分列可确认，SQL_SOURCE_UNRESOLVED 表示没有确认直接来源。另查 review 中的过滤和表达式线索。此功能不执行 SQL 或公式，不改变字典创建入口的限制。见[解析器](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7.java)和[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7Test.java)。

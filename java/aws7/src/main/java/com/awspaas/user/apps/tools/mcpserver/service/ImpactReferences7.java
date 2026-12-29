@@ -79,11 +79,13 @@ final class ImpactReferences7 {
                 String origin=text(source,"sourceBo");
                 for(Object entry:array(source,"columns")) {
                     JSONObject mapping=(JSONObject)entry;
-                    String src=text(mapping,"name"),dst=text(mapping,"targetName");
-                    if (!src.isBlank() && matches(origin,src)) refs.add(item("DICTIONARY_SOURCE","control",control,
-                            "file",source.get("file"),"column",src,"target",dst,"searchable",mapping.get("filter")));
+                    String output=text(mapping,"name"),dst=text(mapping,"targetName");
+                    String originTable=mapping.containsKey("sourceBo")?text(mapping,"sourceBo"):origin;
+                    String src=mapping.containsKey("sourceField")?text(mapping,"sourceField"):output;
+                    if (!src.isBlank() && matches(originTable,src)) refs.add(item("DICTIONARY_SOURCE","control",control,
+                            "file",source.get("file"),"column",src,"output",output,"target",dst,"searchable",mapping.get("filter")));
                     if (bound && !dst.isBlank() && matches(owner,dst)) refs.add(item("DICTIONARY_TARGET","control",control,
-                            "file",source.get("file"),"sourceBo",origin,"source",src,"target",dst));
+                            "file",source.get("file"),"sourceBo",originTable,"source",src,"output",output,"target",dst));
                 }
             }
         }
