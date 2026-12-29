@@ -1,6 +1,6 @@
 # 7.1GA 业务应用交付脚手架
 
-[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.18 一体包提供。适用于已装 MCP 1.0.4 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
+[交付入口](../python/examples/delivery_7.py)与[工程模板](../delivery/templates/README.md.in)随 v0.1.19 一体包提供。适用于已装 MCP 1.0.5 的 macOS 8088 单节点开发实例。无需修改平台应用、安装 DevOps 或重启平台。CLI 调用原有 50 项工具中的应用、组织、建模和业务动作，开发小组及安全组清单使用两个固定的原生管理查询命令。持久预算的只读诊断由预算应用单独提供。
 
 ## 前置条件
 
@@ -263,7 +263,7 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 
 ### 流程摘要变化与增量保存
 
-本节适用于包含该改动的 7.1GA 源码。已有 v0.1.18 一体包和 Java 1.0.4 发行附件未替换。更新服务端后先刷新发现结果。流程摘要递归排序 JSON 对象键，仅排除顶层 uuid，保留数组顺序、嵌套 ID 和设计器编码文本。旧摘要可能整体失配。旧计划须重新生成并校验，已有工程先比对同一实例、同一流程版本的历史内容和现状，缺少历史定义时不能自动认可现状。
+本节适用于 v0.1.19 配套 Java 1.0.5。已有 v0.1.18 一体包和 Java 1.0.4 发行附件未替换。更新服务端后先刷新发现结果。流程摘要递归排序 JSON 对象键，仅排除顶层 uuid，保留数组顺序、嵌套 ID 和设计器编码文本。旧摘要可能整体失配。旧计划须重新生成并校验，已有工程先比对同一实例、同一流程版本的历史内容和现状，缺少历史定义时不能自动认可现状。
 
 新工程的本地基线增加按元素、路由、表单、菜单、事件及连线分组的摘要。已有两份同版本 model.discover 结果时，可在运行仓库根目录执行[只读对比](../python/examples/process_drift_7.py)。
 
@@ -275,7 +275,7 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 
 ### 存量表单增量更新
 
-本节针对 7.1GA 开发源码，不代表已发布的 v0.1.18 安装包。FORM UPDATE 的计划记录当前表单和已绑定 BO 摘要。校验时与保存前核对，旧计划没有关联 BO 基线时须重建。不要用其他表单的 baselineFormId 作为更新底稿。
+本节适用于 Java 1.0.5。FORM UPDATE 的计划记录当前表单和已绑定 BO 摘要。校验时与保存前核对，旧计划没有关联 BO 基线时须重建。不要用其他表单的 baselineFormId 作为更新底稿。
 
 - 新增物理列先单独 BO UPDATE，核对字段类型、长度和其余列，再重新读取表单，按实际设计器布局编制新计划。只在表单请求里传入不存在的主 BO 字段会返回 FORM_BO_FIELD_MISSING。不要将默认文本控件直接替换成另一组件类型。
 - 仅修改已绑定子表的 gridSetting 时省略 fields。显式 fields 仍表示完整业务列清单，不能只交一列；空清单拒绝。只传 name 时保留已有列的标题、组件和长度。脚本增量用 scriptPatch。
@@ -283,7 +283,7 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 
 ### 实体 BO 更新与关联检查
 
-7.1GA 开发源码在实体 BO 字段 UPDATE 的计划、校验、保存前和保存后调用[关联检查](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/BoImpactGuard7.java)。新建、删除、索引和 BO 视图变更走各自路径。当前公开安装包 v0.1.18 未包含此改动。
+7.1GA 应用 1.0.5在实体 BO 字段 UPDATE 的计划、校验、保存前和保存后调用[关联检查](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/BoImpactGuard7.java)。新建、删除、索引和 BO 视图变更走各自路径。旧包 v0.1.18 未包含此改动。
 
 - 计划的 impact.relatedModels 给出 forms、processes、windows 数量。管理员可用 model.impact 按 BO 实体全名查看同应用静态引用。动态 SQL、脚本拼接、跨应用、移动端及全局事件需要另查。扫描有缺口时先查 coverage.gaps。未解析线索见 coverage.unresolved。
 - 旧计划缺关联基线或关联清单、摘要改变时，重新读取并规划。BO_IMPACT_INCOMPLETE 表示无法完成校验，可能由同应用中其他模型读取失败引起。
@@ -291,12 +291,12 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 
 ### 子表空规则导致影响扫描失败
 
-7.1GA 的 FORM 快照可读但 PC 设计器返回 500 时，开发版会检查子表 ruleControl。发现空数组时，form.describe 和 model.impact 的 coverage.gaps 会提示 FORM_GRID_EMPTY_RULE_ARRAY。先核对原生设计器日志，扫描仍保留缺口，读取不会改写模型。只在确认规则为空并备份后，才按具体表单和子项修复为对象。非空数组不得直接清空。修复后复查表单、影响范围和新计划。参见[错误分类测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/FormDescribe7Test.java)。
+7.1GA 的 FORM 快照可读但 PC 设计器返回 500 时，1.0.5 会检查子表 ruleControl。发现空数组时，form.describe 和 model.impact 的 coverage.gaps 会提示 FORM_GRID_EMPTY_RULE_ARRAY。先核对原生设计器日志，扫描仍保留缺口，读取不会改写模型。只在确认规则为空并备份后，才按具体表单和子项修复为对象。非空数组不得直接清空。修复后复查表单、影响范围和新计划。参见[错误分类测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/FormDescribe7Test.java)。
 
 ### 网格字典列来源核对
 
-7.1GA 开发源码的 form.describe 对本地 AWSDBData 取数配置做静态解析。简单单表沿用 sourceBo。带别名或联表时检查 source.columns 各项的 sourceBo、sourceField、name 和 targetName。model.impact 按物理字段反查时，DICTIONARY_SOURCE 中 column 为物理列，output 为查询结果名，target 为回填目标。重复别名、计算列和无法确定来源的列不推断。SQL_SOURCE_PARTIAL 表示只有部分列可确认，SQL_SOURCE_UNRESOLVED 表示没有确认直接来源。另查 review 中的过滤和表达式线索。此功能不执行 SQL 或公式，不改变字典创建入口的限制。见[解析器](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7.java)和[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7Test.java)。
+7.1GA 应用 1.0.5的 form.describe 对本地 AWSDBData 取数配置做静态解析。简单单表沿用 sourceBo。带别名或联表时检查 source.columns 各项的 sourceBo、sourceField、name 和 targetName。model.impact 按物理字段反查时，DICTIONARY_SOURCE 中 column 为物理列，output 为查询结果名，target 为回填目标。重复别名、计算列和无法确定来源的列不推断。SQL_SOURCE_PARTIAL 表示只有部分列可确认，SQL_SOURCE_UNRESOLVED 表示没有确认直接来源。另查 review 中的过滤和表达式线索。此功能不执行 SQL 或公式，不改变字典创建入口的限制。见[解析器](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7.java)和[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/GridProjection7Test.java)。
 
 ### 影响分析中的表单关联范围
 
-7.1GA 开发源码的 model.impact 在 coverage.unresolved 每项上增加 formScope，并在 coverage.unresolvedByFormScope 汇总提示条数。direct 表示该表单直接绑定目标 BO，indirect 表示存在可识别的间接引用，reviewOnly 表示只有静态线索，unmatched 表示本次未识别到该表单与目标的关联。表单级命中不证明该提示涉及指定字段。未命中也不能排除动态依赖。原始提示保留，扫描缺口仍看 coverage.gaps，写入前的完整性要求不变。旧版没有这些字段时按 formDefId 与 forms[].binding 核对。见 [分类实现](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/ModelImpact7.java)及[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/ModelImpact7Test.java)。
+7.1GA 应用 1.0.5的 model.impact 在 coverage.unresolved 每项上增加 formScope，并在 coverage.unresolvedByFormScope 汇总提示条数。direct 表示该表单直接绑定目标 BO，indirect 表示存在可识别的间接引用，reviewOnly 表示只有静态线索，unmatched 表示本次未识别到该表单与目标的关联。表单级命中不证明该提示涉及指定字段。未命中也不能排除动态依赖。原始提示保留，扫描缺口仍看 coverage.gaps，写入前的完整性要求不变。旧版没有这些字段时按 formDefId 与 forms[].binding 核对。见 [分类实现](../java/aws7/src/main/java/com/awspaas/user/apps/tools/mcpserver/service/ModelImpact7.java)及[回归测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/ModelImpact7Test.java)。

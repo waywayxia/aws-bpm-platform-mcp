@@ -1,19 +1,19 @@
 # AWS BPM Platform MCP
 
-[建模与普通业务连接](docs/channels-7.md)说明本机安装向导钥匙串、建模通道及普通账号的独立登记和切换。本版 Java 应用仍为 1.0.4，无需重复升级。新增[双人登记](7平台双人登记.command)和[按实际待办选择角色](docs/channels-7.md#按实际待办选择角色)。
+[建模与普通业务连接](docs/channels-7.md)说明本机安装向导钥匙串、建模通道及普通账号的独立登记和切换。本版 Java 1.0.5 提供[存量模型变更保护](docs/delivery-7.md)。旧计划需重建，原摘要基线须人工核对。新版首装及 4→5 升级尚待独立实例验证。另见[双人登记](7平台双人登记.command)和[按实际待办选择角色](docs/channels-7.md#按实际待办选择角色)。
 
 炎黄盈动 AWS 6.3GA 与 7.1GA 的 MCP 运行组件。配套 [Skill 仓库](https://github.com/waywayxia/aws-bpm-platform-skill) 提供建模约定、版本选择与验收步骤。宿主通过 stdio 调用 Python，Python 从平台的 Java 应用读取已发布工具，再通过 CMD 请求执行。
 
-**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。从 [v0.1.18 公开发行页](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/tag/v0.1.18) 下载 macOS 一体包后先读 [START.md](START.md)。使用其中预编译的 7.1GA 应用无需 SDK。自行从源代码组装时需另备授权 SDK 和同版 MCP 模型基包。
+**7.1GA 已在本机单节点完成终端首装及只读联调，6.3GA 仍待独立安装验证。** 两版共用应用 ID `com.awspaas.user.apps.tools.mcpserver`，只在隔离测试平台验证安装。从 [v0.1.19 公开发行页](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/tag/v0.1.19) 下载 macOS 一体包后先读 [START.md](START.md)。使用其中预编译的 7.1GA 应用无需 SDK。自行从源代码组装时需另备授权 SDK 和同版 MCP 模型基包。
 
 | 平台 | Java 模块 | 字节码 | 工具定义 | 默认本机地址 |
 |---|---|---|---|---|
-| 6.3GA | [aws63](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.18/java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
-| 7.1GA | [aws7](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.18/java/aws7/src) | Java 17 | [50 项已验证](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
+| 6.3GA | [aws63](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.19/java/aws63/src) | Java 8 | [34 项](contracts/aws63.json) | `http://127.0.0.1:8088/portal` |
+| 7.1GA | [aws7](https://github.com/waywayxia/aws-bpm-platform-mcp/tree/v0.1.19/java/aws7/src) | Java 17 | [50 项已验证](contracts/aws7.json)，[44 项已验证基线](contracts/aws7-1.0.3.json) | `http://127.0.0.1:8088` |
 
 ## 7.1GA 本机首次安装
 
-可匿名下载 [macOS 一体包](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/download/v0.1.18/aws-bpm-platform-mcp-7.1ga-macos-v0.1.18.zip)。GitHub 自动生成的 Source code 不含安装介质。连接平台需要自己的授权环境和账号。
+可匿名下载 [macOS 一体包](https://github.com/waywayxia/aws-bpm-platform-mcp/releases/download/v0.1.19/aws-bpm-platform-mcp-7.1ga-macos-v0.1.19.zip)。GitHub 自动生成的 Source code 不含安装介质。连接平台需要自己的授权环境和账号。
 
 在 macOS 上按[部署说明](docs/setup.md)准备 Python 环境和已核对的安装包，再打开[首次安装向导](7平台首次安装.command)。安装后中断可使用[继续初始化](7平台继续初始化.command)。向导登记的钥匙串按实例目录隔离，复查使用 `--installer-keychain`。实测从 44 项升级至 50 项并通过契约核验，日常只读入口按权限过滤。
 

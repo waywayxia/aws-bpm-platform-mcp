@@ -21,16 +21,17 @@ def build(out):
     for build,(file,checksum,_,_) in PACKAGES.items():
         if hashlib.sha256(file.read_bytes()).hexdigest()!=checksum:
             raise ValueError('Media checksum mismatch')
-        if build=='4':
-            validate_upgrade(file.read_bytes())
+        if build in ('4','5'):
+            validate_upgrade(file.read_bytes(), build)
+        if build=='5':
             # GitHub Releases rejects standalone .app uploads. Preserve the native name inside ZIP.
-            with ZipFile(out/'aws-bpm-mcpserver-1.0.4.zip','w') as app:
+            with ZipFile(out/'aws-bpm-mcpserver-1.0.5.zip','w') as app:
                 app.writestr(ZipInfo(FILE), file.read_bytes(), compress_type=ZIP_DEFLATED)
         files.add(file)
-    wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.18-py3-none-any.whl'
+    wheel=ROOT/'python/dist/aws_dynamic_mcp-0.1.19-py3-none-any.whl'
     shutil.copyfile(wheel,out/wheel.name)
     files.add(wheel)
-    with ZipFile(out/'aws-bpm-platform-mcp-7.1ga-macos-v0.1.18.zip','w') as bundle:
+    with ZipFile(out/'aws-bpm-platform-mcp-7.1ga-macos-v0.1.19.zip','w') as bundle:
         for path in sorted(files):
             if path.is_symlink() or not path.is_file() or path.suffix not in {'.md','.command','.py','.json','.lock','.toml','.app','.whl','.in'}:
                 raise ValueError('Unexpected runtime file')

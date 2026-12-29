@@ -61,14 +61,14 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
 
     def test_build_selection(self):
         f.select_build(self.home)
-        self.assertEqual((f.BUILD, f.COUNT), ('4', 50))
+        self.assertEqual((f.BUILD, f.COUNT), ('5', 50))
         self.ins.installed.mkdir()
         manifest = self.ins.installed / 'manifest.xml'
         try:
             manifest.write_text('<app><buildNo>3</buildNo></app>')
             f.select_build(self.home)
             self.assertEqual((f.BUILD, f.COUNT), ('3', 44))
-            manifest.write_text('<app><buildNo>5</buildNo></app>')
+            manifest.write_text('<app><buildNo>6</buildNo></app>')
             with self.assertRaises(f.Stop):
                 f.select_build(self.home)
         finally:

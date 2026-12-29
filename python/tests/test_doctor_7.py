@@ -22,11 +22,11 @@ class ReadinessTests(IsolatedAsyncioTestCase):
 
     def test_compatible_builds(self):
         with patch.object(d.f,'verify_catalog') as verify:
-            for build,n,expected in [('3',44,'UPGRADE_AVAILABLE'),('4',50,'VERIFY_STDIO')]:
+            for build,n,expected in [('3',44,'UPGRADE_AVAILABLE'),('4',50,'UPGRADE_AVAILABLE'),('5',50,'VERIFY_STDIO')]:
                 data = {'capabilities':[{'actionCode':str(i)} for i in range(n)]}
                 plan = dict(previewId='fixture',activeCount=n,added=[],changed={},onlyPublished=[],disabled=[])
                 self.assertEqual(d.classify(build,data,plan),expected)
-            self.assertEqual(verify.call_count,2)
+            self.assertEqual(verify.call_count,3)
 
     async def test_no_auth_on_missing_app_or_pending_media(self):
         with tempfile.TemporaryDirectory() as tmp:

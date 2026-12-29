@@ -27,8 +27,9 @@ FILE = APP + '.app'
 PACKAGES = {
     '3': (ROOT / 'dist/aws7' / FILE, 'b3e8297302407aac49bb2925e8100fda2afe66fe3c5ecf41e5c478eab2617755', 'aws7-1.0.3.json', 44),
     '4': (ROOT / 'dist/aws7/1.0.4' / FILE, '823cd4723227d035a47aafc13dc41d53df82f6a3073e7e6eb4661da38600b2a9', 'aws7.json', 50),
+    '5': (ROOT / 'dist/aws7/1.0.5' / FILE, 'a94c5677821f766f3a627c52f2986d18f9ce91a98dca1a15b62d06202d4c609c', 'aws7.json', 50),
 }
-BUILD = '4'
+BUILD = '5'
 PACKAGE, DIGEST, CONTRACT, COUNT = PACKAGES[BUILD]
 AMC = 'CONSOLE_ADMIN_AMC_APPLICATION_'
 LIST = AMC + 'OPERATION_APP_LIST'
@@ -124,7 +125,7 @@ def select_build(home):
     from xml.etree import ElementTree as ET
     global BUILD, PACKAGE, DIGEST, CONTRACT, COUNT
     folder = home / 'apps/install' / APP
-    build = '4'
+    build = '5'
     if os.path.lexists(folder):
         require(not folder.is_symlink() and (folder / 'manifest.xml').is_file(), '无法确定已安装版本')
         build = ET.parse(folder / 'manifest.xml').findtext('{*}buildNo')

@@ -1,4 +1,4 @@
-"""Unattended local 7.1GA build 3 -> 4 upgrade. Preview by default, no uninstall or full seed."""
+"""Unattended local 7.1GA build 3 -> 4 or 4 -> 5 upgrade. Preview by default, no uninstall or full seed."""
 import argparse
 import asyncio
 import fcntl
@@ -25,10 +25,10 @@ ADDED = {'form.runtime.get', 'form.runtime.save', 'form.grid.list', 'form.grid.s
 UPGRADE = f.AMC + 'UPGRADE_APP_NEW'
 
 
-def validate_upgrade(data):
+def validate_upgrade(data, target='4'):
     with ZipFile(io.BytesIO(data)) as package:
         manifest = ET.fromstring(package.read('manifest.xml'))
-        require(manifest.findtext('{*}version') == '1.0' and manifest.findtext('{*}buildNo') == '4'
+        require(manifest.findtext('{*}version') == '1.0' and manifest.findtext('{*}buildNo') == target and target in ('4', '5')
                 and manifest.find('{*}installDate') is not None and package.testzip() is None,
                 '缺少升级清单字段或目标构建号错误')
 
@@ -56,10 +56,18 @@ def backup(folder, installed, catalog, release):
     path = Path(tempfile.mkdtemp(prefix='before-', dir=folder))
     require(not any(p.is_symlink() for p in installed.rglob('*')), '应用目录含链接，停止备份')
     shutil.copytree(installed, path / 'installed')
-    shutil.copyfile(f.PACKAGES['3'][0], path / f.FILE)
+    shutil.copyfile(f.PACKAGES[f.BUILD][0], path / f.FILE)
     for name, data in [('catalog', catalog), ('release', release)]:
         (path / (name+'.json')).write_text(json.dumps(data, ensure_ascii=False), encoding='utf8')
     return path
+
+
+def candidate(target):
+    file, digest, _, _ = f.PACKAGES[target]
+    payload = file.read_bytes()
+    require(hashlib.sha256(payload).hexdigest() == digest, '候选包摘要不符')
+    validate_upgrade(payload, target)
+    return payload
 
 
 class Upgrade(f.Installer):
@@ -86,10 +94,10 @@ class Upgrade(f.Installer):
         require(response.get('result') == 'ok' and isinstance(response['data']['list'], list), '无法核对升级列表')
         return [r for r in response['data']['list'] if r['appId'] == f.APP]
 
-    async def deploy(self, package):
+    async def deploy(self, package, target='4'):
         require(not os.path.lexists(self.staged) and not await self.pending_upgrade(), '已存在待处理介质，禁止覆盖')
         self.guard()
-        print('正在上传已校验的构建 4', flush=True)
+        print('正在上传已校验的构建', target, flush=True)
         response = await self.client.post('/r/uf', params={'sid':self.session,'appId':'_platform.infra',
             'groupValue':'amc','fileValue':'upgradeApp','repositoryName':'!appresource','extParam':''},
             files={'file':(f.FILE, package,'application/octet-stream')})
@@ -108,12 +116,12 @@ class Upgrade(f.Installer):
             self.guard()
             try:
                 f.select_build(self.home)
-                if f.BUILD != '4':
+                if f.BUILD != target:
                     continue
                 f.verify_files(self.home, package)
                 await self.environment()
                 plan = await sync(self)
-                if set(plan['added']) == ADDED:
+                if set(plan['added']) == (ADDED if target == '4' else set()):
                     return
             except (Stop, FileNotFoundError, httpx.HTTPError, ValueError, ET.ParseError):
                 continue
@@ -122,9 +130,6 @@ class Upgrade(f.Installer):
     async def run_upgrade(self, folder, apply):
         f.select_build(self.home)
         f.verify_files(self.home, f.package())
-        payload = f.PACKAGES['4'][0].read_bytes()
-        require(hashlib.sha256(payload).hexdigest() == f.PACKAGES['4'][1], '候选包摘要不符')
-        validate_upgrade(payload)
         self.guard()
         self.session = await f.item_for(self.instance).sign_in()
         await self.environment()
@@ -134,11 +139,29 @@ class Upgrade(f.Installer):
         require(release['status']=='PUBLISHED' and release['bindId'] and release['toolCount']==len(tools(catalog)),
                 '发布记录与活动工具数量不一致')
         print('构建',f.BUILD,'已发布',len(tools(catalog)),'预览新增',len(plan['added']),flush=True)
-        if f.BUILD == '4' and len(tools(catalog)) == 50:
+        if f.BUILD == '5' or (f.BUILD == '4' and len(tools(catalog)) == 50):
             f.verify_catalog(catalog)
             checked_plan(plan, 50, set())
-            print('已是目标版本，未写入')
+            if f.BUILD == '5':
+                print('已是目标版本，未写入')
+                return
+            payload = candidate('5')
+            require(not os.path.lexists(self.staged) and not await self.pending_upgrade(), '已有待升级包')
+            if not apply:
+                print('4 → 5 预检通过，保留 50 项，未提交变更')
+                return
+            path = backup(folder, self.installed, catalog, release)
+            await self.deploy(payload, '5')
+            after = await self.cmd(f.TOOLS)
+            f.verify_catalog(after)
+            checked_plan(await sync(self), 50, set())
+            require(after['version'] == catalog['version'] and tools(after) == tools(catalog)
+                    and await self.release(after) == release, '升级后发布定义变化，停止并核对快照')
+            summary = dict(build=5, preserved=50, added=[], verified=True)
+            (path/'verified.json').write_text(json.dumps(summary))
+            print(json.dumps(summary))
             return
+        payload = candidate('4')
         expected = json.loads((f.ROOT/'contracts/aws7-1.0.3.json').read_text())
         require(set(tools(catalog)) == {r['action'] for r in expected.values()}, '原有动作与构建 3 不符')
         checked_plan(plan, 44, set() if f.BUILD == '3' else ADDED)

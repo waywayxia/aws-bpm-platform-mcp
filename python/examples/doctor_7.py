@@ -22,7 +22,7 @@ def classify(build, catalog, plan):
         return 'CHECK_UPGRADE_SNAPSHOT'
     f.verify_catalog(catalog)
     checked_plan(plan, count, set())
-    return 'UPGRADE_AVAILABLE' if build == '3' else 'VERIFY_STDIO'
+    return 'UPGRADE_AVAILABLE' if build in ('3', '4') else 'VERIFY_STDIO'
 
 
 def bridge():
@@ -48,8 +48,8 @@ async def inspect(report, live):
             continue
         data = file.read_bytes()
         f.require(hashlib.sha256(data).hexdigest() == digest, '介质校验失败')
-        if build == '4':
-            validate_upgrade(data)
+        if build in ('4', '5'):
+            validate_upgrade(data, build)
     report['mediaVerified'] = True
     if os.path.lexists(home/'apps/upload'/f.FILE):
         return 'CHECK_STAGED_MEDIA'
