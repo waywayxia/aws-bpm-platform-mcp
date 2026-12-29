@@ -58,11 +58,31 @@ public final class FormDescribe7 implements McpActionHandler {
         return result;
     }
 
+    // Only refine a failed designer read. Never mutate a cached model during inspection.
+    static McpServiceException designerFailure(JSONObject model, McpServiceException failure) {
+        if (!"500".equals(failure.errorCode()) || !(model.get("items") instanceof JSONArray items))
+            return failure;
+        for (Object raw : items) {
+            if (!(raw instanceof JSONObject item) || !Boolean.TRUE.equals(item.get("grid"))) continue;
+            Object rules=item.get("ruleControl");
+            if ((rules instanceof String text && text.strip().matches("\\[\\s*\\]"))
+                    || (rules instanceof JSONArray list && list.isEmpty()))
+                return new McpServiceException("FORM_GRID_EMPTY_RULE_ARRAY",
+                        "设计器读取失败，发现子表 ruleControl 为空数组，请核对日志并备份模型后修复",failure);
+        }
+        return failure;
+    }
+
     static JSONObject designer(String sid,String app,String fid,JSONObject model,PlatformCmdClient platform) {
         Map<String,String> params=new LinkedHashMap<>();
         params.put("appId",app);params.put("categoryName",text(model,"categoryName"));params.put("formDefId",fid);
         for(String key:List.of("formTitle","templateId","formDataSource","formItemId","extParam")) params.put(key,"");
-        JSONObject response=platform.call(sid,"CONSOLE_M_FORM_DESIGNER_PLUS_GETJSON",params);
+        JSONObject response;
+        try {
+            response=platform.call(sid,"CONSOLE_M_FORM_DESIGNER_PLUS_GETJSON",params);
+        } catch (McpServiceException failure) {
+            throw designerFailure(model,failure);
+        }
         JSONObject context=response.getJSONObject("formContext");
         if (context==null) context=response.getJSONObject("formDesignContext");
         JSONObject fc=context==null?null:context.getJSONObject("formConfig");

@@ -6,6 +6,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FormDescribe7Test {
+    @Test void classifyOnlyFailedReadsWithEmptyGridRules() {
+        JSONObject model=JSON.parseObject("{items:[{grid:true,ruleControl:'[ ]'}]}");
+        McpServiceException failure=new McpServiceException("500","designer failed");
+        McpServiceException denied=new McpServiceException("FORBIDDEN","permission");
+        assertSame(denied,FormDescribe7.designerFailure(model,denied));
+        assertEquals("FORM_GRID_EMPTY_RULE_ARRAY",FormDescribe7.designerFailure(model,failure).errorCode());
+        JSONObject grid=model.getJSONArray("items").getJSONObject(0);
+        assertEquals("[ ]",grid.getString("ruleControl"));
+        for (String value:List.of("{}","[1]","[{}]","")) {
+            grid.put("ruleControl",value);
+            assertSame(failure,FormDescribe7.designerFailure(model,failure));
+        }
+        grid.put("grid",false);grid.put("ruleControl","[]");
+        assertSame(failure,FormDescribe7.designerFailure(model,failure));
+    }
+
     private static JSONObject config() {
         return JSON.parseObject("""
             {id:'f',boDefId:'m',boDefName:'MAIN',formItemDefId:'main',fields:[

@@ -288,3 +288,7 @@ STALE_PREVIEW 和 INVALID_PREVIEW 需先回查再预览。OUTCOME_UNKNOWN 表示
 - 计划的 impact.relatedModels 给出 forms、processes、windows 数量。管理员可用 model.impact 按 BO 实体全名查看同应用静态引用。动态 SQL、脚本拼接、跨应用、移动端及全局事件需要另查。扫描有缺口时先查 coverage.gaps。未解析线索见 coverage.unresolved。
 - 旧计划缺关联基线或关联清单、摘要改变时，重新读取并规划。BO_IMPACT_INCOMPLETE 表示无法完成校验，可能由同应用中其他模型读取失败引起。
 - 保存后的 BO_RELATED_DRIFT 标明关联模型及变化类型。BO_IMPACT_UNVERIFIED 表示保存后的复查未完成。两者都按 PARTIAL 处理，saved=true 时先回读实际设计，避免重放。字段标签同步等预期变化也可能触发提示。请用 form.describe 核对列的 required、readonly、display 和事件，再决定是否另建修复计划。检查不自动回滚，也不提供跨模型原子锁。
+
+### 子表空规则导致影响扫描失败
+
+7.1GA 的 FORM 快照可读但 PC 设计器返回 500 时，开发版会检查子表 ruleControl。发现空数组时，form.describe 和 model.impact 的 coverage.gaps 会提示 FORM_GRID_EMPTY_RULE_ARRAY。先核对原生设计器日志，扫描仍保留缺口，读取不会改写模型。只在确认规则为空并备份后，才按具体表单和子项修复为对象。非空数组不得直接清空。修复后复查表单、影响范围和新计划。参见[错误分类测试](../java/aws7/src/test/java/com/awspaas/user/apps/tools/mcpserver/service/FormDescribe7Test.java)。
